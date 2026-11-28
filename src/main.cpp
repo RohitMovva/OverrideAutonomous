@@ -91,84 +91,84 @@ static bool tareDriveEncodersBlocking(pros::MotorGroup &left, pros::MotorGroup &
 }
 
 // Robot config
+//
+// Smart ports (2026-11-28 rebuild). Directions marked PLACEHOLDER are guesses: a negative
+// port reverses that device. Not wired yet (later commits): claw motors 5 and 8
+// (PLACEHOLDER), tower distance 6, clamp distance 9 (PLACEHOLDER). 21 is the radio.
+//
+//   1 right distance    2 back distance     3 lift rotation     4 roller motor
+//   5 left claw motor   6 tower distance    7 lift motor (PH)   8 right claw (PH)
+//   9 clamp dist (PH)  10 left distance    11 intake           12 L 11W
+//  13 L 5.5W           14 L 11W            15 left odom pod    16 right odom pod
+//  17 R 11W            18 R 5.5W           19 R 11W            20 IMU
 bool skills = false;
 pros::Controller master(pros::E_CONTROLLER_MASTER);
-pros::MotorGroup left_mg({-14, -16});
-pros::MotorGroup right_mg({12, 15});
+// Order is 11W, 5.5W, 11W on both sides: Config::LEFT/RIGHT_ODOM_MOTOR_MASK and the
+// DRIVEHEALTH L0..L2 / R0..R2 indices depend on it. Directions PLACEHOLDER.
+pros::MotorGroup left_mg({-12, -13, -14});
+pros::MotorGroup right_mg({17, 18, 19});
 
-pros::MotorGroup pto_motors({-18, -19, 17});                     ///< shared lift / intake power (all 3)
-pros::Rotation lift_winch_rotation(13);                          ///< on the winch axle; lift height reference (PLACEHOLDER port)
-pros::Motor lift_claw_motor(7, pros::v5::MotorGears::green);    ///< claw open/close (Lift::CLAW_DIRECTION)
+/// One 11W, red cartridge, 12T -> 48T into the bottom linkage. Port and direction PLACEHOLDER.
+pros::Motor lift_motor(7, pros::v5::MotorGears::red);
+/// On the six-bar / four-bar joint. Raising the lift must raise the reading (else negate).
+pros::Rotation lift_rotation(3);
 
-EnhancedDigitalOut sunroof_solenoid(5, false);
-EnhancedDigitalOut pto_solenoid(3, false);
-EnhancedDigitalOut intake_lift_solenoid(4, false);
-EnhancedDigitalOut sticks(1, false);                            ///< retracted = down; route `sticks` slot
-pros::Motor chainbar_motor(9, pros::v5::MotorGears::green);    ///< 5.5W chainbar motor (PLACEHOLDER port)
-EnhancedDigitalOut chainbar_claw_solenoid(2, false);            ///< chainbar claw piston, ADI 'D' (PLACEHOLDER port)
-pros::Distance intake_distance_sensor(16);     ///< watches for a piece under the raised intake
-pros::Distance lift_tower_distance_sensor(3); ///< on the end effector, sees the tower while scoring
-pros::Distance lift_loader_distance_sensor(4); ///< sees a piece in the match loader while the lift waits in MATCHLOAD
-pros::Optical roller_optical_a(2);              ///< reads the field roller colour (RollerMech sensor A)
-pros::Optical roller_optical_b(10);             ///< second roller optical (RollerMech sensor B)
+/// Intake, one 5.5W. Direction PLACEHOLDER.
+pros::MotorGroup intake_motors({11});
+/// Roller mech, one 5.5W; Y turns it 180 deg (no optical sensor for now). Direction PLACEHOLDER.
+pros::Motor roller_motor(4, pros::v5::MotorGears::green);
 
-// Wall-reset distance sensors (DistanceResetOdometry). TUNE ports and offsets here.
-// Offsets are in inches from the tracking centre to the sensor face, measured relative
-// to each sensor's beam (see DistanceResetOdometry::DistanceSensor):
+/// ADI port PLACEHOLDER
+EnhancedDigitalOut flipper_piston(1, false);
+
+// Wall-reset distance sensors (DistanceResetOdometry). Offsets are in inches from the
+// tracking centre to the sensor face, measured relative to each sensor's beam (see
+// DistanceResetOdometry::DistanceSensor):
 //   ALONG  = along the beam, positive toward the wall (face outside the centre)
 //   ACROSS = across the beam, positive to the beam's RIGHT when looking along it
 // Gates and wall position live in config.hpp (DISTANCE_RESET_*).
-// 2026-10-09: the tracking centre moved 1.75 in back with the single-traction rebuild
-// (config.hpp, LATERAL_WHEEL_OFFSET), so every sensor sits 1.75 in further forward of it:
-// front ALONG 3 -> 4.75, left ACROSS 1 -> 2.75 (its beam's right is forward), right ACROSS
-// -2 -> -3.75 (its beam's right is backward). Keep make_suite.py RESET_SENSORS in step.
-constexpr int FRONT_DISTANCE_PORT = 11;
-constexpr double FRONT_DISTANCE_ALONG = 4.75;
-constexpr double FRONT_DISTANCE_ACROSS = 5.75; ///< 5.75 in to the robot's right
+// PLACEHOLDER offsets: not measured on the new robot yet. There is no front sensor; the
+// back one replaces it, and the reset actions are rewired to it in a later commit.
+constexpr int BACK_DISTANCE_PORT = 2;
+constexpr double BACK_DISTANCE_ALONG = 6.0;
+constexpr double BACK_DISTANCE_ACROSS = 0.0;
 
-constexpr int LEFT_DISTANCE_PORT = 8;
-constexpr double LEFT_DISTANCE_ALONG = 5.5;
-constexpr double LEFT_DISTANCE_ACROSS = 2.75;
+constexpr int LEFT_DISTANCE_PORT = 10;
+constexpr double LEFT_DISTANCE_ALONG = 6.0;
+constexpr double LEFT_DISTANCE_ACROSS = 0.0;
 
 constexpr int RIGHT_DISTANCE_PORT = 1;
 constexpr double RIGHT_DISTANCE_ALONG = 6.0;
-constexpr double RIGHT_DISTANCE_ACROSS = -3.75;
+constexpr double RIGHT_DISTANCE_ACROSS = 0.0;
 
-pros::Distance front_distance_sensor(FRONT_DISTANCE_PORT);
+pros::Distance back_distance_sensor(BACK_DISTANCE_PORT);
 pros::Distance left_distance_sensor(LEFT_DISTANCE_PORT);
 pros::Distance right_distance_sensor(RIGHT_DISTANCE_PORT);
 
-DistanceResetOdometry::DistanceSensor front_sensor(&front_distance_sensor, FRONT_DISTANCE_ALONG, FRONT_DISTANCE_ACROSS);
+DistanceResetOdometry::DistanceSensor back_sensor(&back_distance_sensor, BACK_DISTANCE_ALONG, BACK_DISTANCE_ACROSS);
 DistanceResetOdometry::DistanceSensor left_sensor(&left_distance_sensor, LEFT_DISTANCE_ALONG, LEFT_DISTANCE_ACROSS);
 DistanceResetOdometry::DistanceSensor right_sensor(&right_distance_sensor, RIGHT_DISTANCE_ALONG, RIGHT_DISTANCE_ACROSS);
 
-// Boots on the intake/roller side so auton can run them from the first tick without a
-// SHIFT_TIME_MS wait. The lift rests at home unheld until a lift command claims the PTO.
-Pto pto(pto_motors, pto_solenoid, Pto::Mode::INTAKE);
-Lift lift(lift_winch_rotation, lift_claw_motor, lift_tower_distance_sensor,
-          lift_loader_distance_sensor, pto);
-Intake intake(pto, intake_lift_solenoid, intake_distance_sensor);
-RollerMech roller_mech(pto, roller_optical_a, roller_optical_b);
-Chainbar chainbar(chainbar_motor, chainbar_claw_solenoid);
+Lift lift(lift_motor, lift_rotation);
+Intake intake(intake_motors);
+Flipper flipper(flipper_piston);
+RollerMech roller_mech(roller_motor);
 
 Trajectory trajectory;
-Trajectory goal_to_matchloader;
-Trajectory low_goal;
 
 pros::Imu imu_sensor(20);
 
 Logger *logger = Logger::getInstance();
 
-// Tracking wheels (Odometry). PLACEHOLDER ports and directions: a negative port reverses
-// the sensor. Pushing the robot forward must raise vertical_encoder and pushing it to
-// its left must raise lateral_encoder; test_tracking_wheel_directions flags a reversed
-// one from any log. Diameters and offsets are in config.hpp.
-pros::Rotation vertical_encoder(6); ///< 2 in forward/back wheel, on the tracking centre line
-pros::Rotation lateral_encoder(-5);  ///< 2.75 in sideways wheel, ~3 in in front of the tracking centre
+// Tracking pods: two 2 in wheels at 45 degrees. TEMPORARY: odometry still has the old
+// robot's vertical + lateral wheel model, so until it learns the 45-degree pods the
+// pose in auton is wrong. Driver control does not use it. Directions PLACEHOLDER.
+pros::Rotation left_pod(15);
+pros::Rotation right_pod(16); ///< the front one in the CAD top view
 
 /// Measures the IMU's leftover gyro bias whenever the robot sits still, for odometry to
 /// subtract (IMUBIAS lines in the log). See navigation/imu_bias_estimator.hpp.
-ImuBiasEstimator imu_bias(imu_sensor, left_mg, right_mg, vertical_encoder, lateral_encoder);
+ImuBiasEstimator imu_bias(imu_sensor, left_mg, right_mg, left_pod, right_pod);
 
 std::string program_type = "autonomous";
 
@@ -306,8 +306,8 @@ void initialize()
 
     // Rotation sensors default to a 20 ms data rate, so at the 10 ms odometry tick the
     // tracking wheels alternated between a stale zero and a two-tick jump (boot 989).
-    vertical_encoder.set_data_rate(5);
-    lateral_encoder.set_data_rate(5);
+    left_pod.set_data_rate(5);
+    right_pod.set_data_rate(5);
 
     imu_sensor.reset();
     // Starts sampling on its own once calibration ends
@@ -316,13 +316,12 @@ void initialize()
     logger->flush();
 
     lift.initialize();
-    chainbar.initialize();
-    roller_mech.set_target_color(RollerMech::Color::BLUE); // TODO: pick from alliance selector
+    roller_mech.initialize();
 
     logger->log("init: lift.initialize done, usedHeap=%d", mallinfo().uordblks);
     logger->flush();
 
-    DistanceResetOdometry::DistanceSensors distance_sensors = {front_sensor, nullptr, left_sensor, right_sensor};
+    DistanceResetOdometry::DistanceSensors distance_sensors = {nullptr, back_sensor, left_sensor, right_sensor};
 
     // create() returns nullptr, rather than failing to compile, when the arguments match
     // no constructor. Pin the arguments below to DistanceResetOdometry's signature.
@@ -333,7 +332,7 @@ void initialize()
                   "LocalizationManager::create arguments no longer match DistanceResetOdometry");
     auto localization = LocalizationManager::create(
         LocalizationType::DISTANCE_RESET_ODOMETRY,
-        left_mg, right_mg, vertical_encoder, lateral_encoder, imu_sensor, distance_sensors,
+        left_mg, right_mg, left_pod, right_pod, imu_sensor, distance_sensors,
         false, true
     );
     logger->log("init: localization created, usedHeap=%d", mallinfo().uordblks);
@@ -348,7 +347,7 @@ void initialize()
         Config::KS_ANGULAR, Config::KV_ANGULAR,
         Config::KA_DECEL);
 
-    robot = new Robot(&left_mg, &right_mg, &imu_sensor, &master, drive_controller, ramsete_controller, std::move(localization), &intake, &lift, &roller_mech, &chainbar, &sticks);
+    robot = new Robot(&left_mg, &right_mg, &imu_sensor, &master, drive_controller, ramsete_controller, std::move(localization), &intake, &lift);
     robot->setImuBiasEstimator(&imu_bias);
     logger->log("init: robot created, usedHeap=%d", mallinfo().uordblks);
     logger->flush();
@@ -378,7 +377,6 @@ void disabled() {
     logCompState("disabled");
     lift.stop();
     intake.set_state(0);
-    intake.lower_lift();
     // The run is over (its task was deleted): measure the bias again while the robot sits
     imu_bias.resume();
     // Back to the route picker between runs (opcontrol hides it).
@@ -420,15 +418,6 @@ void autonomous()
     logCompState("autonomous");
     logger->log("Program type: %s", program_type.c_str());
 
-    // The roller only runs where the route enables it (action slot `roller`), and may
-    // shift the PTO itself since no driver is running the intake to do it.
-    roller_mech.set_enabled(false);
-    roller_mech.set_shifts_pto(true);
-    // Routes load at the default pose, even after a driver-control run moved it
-    lift.set_matchload_height(Lift::MATCHLOAD_HEIGHT_DEG);
-    lift.set_matchload_prime_height(Lift::MATCHLOAD_PRIME_HEIGHT_DEG);
-    lift.set_matchload_claw_closed(false);
-
     if (program_type == "autonomous")
     {
         logger->log("Starting autonomous");
@@ -469,27 +458,12 @@ void opcontrol()
     double drivetrain_slow = 0.5;
     // Uncover the LLEMU debug lines the loop below prints to.
     route_selector.hide();
-    // Driver control: always armed, but never shifts the PTO (autonomous changes both)
-    roller_mech.set_enabled(true);
-    roller_mech.set_shifts_pto(false);
-    // Driver control starts the chainbar in the dormant pose (claw open); RIGHT cycles it
-    chainbar.dormant();
-    // Start driver control with the lift claw closed rather than open and waiting on
-    // the loader; L1, L2 or B releases it (Lift::grab)
-    lift.grab();
-    // Driver control's own matchload pose (B, scoring and L2 all stop at it) and the
-    // height a taken piece is raised to
-    lift.set_matchload_height(Lift::DRIVER_MATCHLOAD_HEIGHT_DEG);
-    lift.set_matchload_prime_height(Lift::DRIVER_MATCHLOAD_PRIME_HEIGHT_DEG);
     left_mg.set_brake_mode_all(MOTOR_BRAKE_COAST);
     right_mg.set_brake_mode_all(MOTOR_BRAKE_COAST);
     long long count = 0;
     int intake_state = 0;
     int intake_pressed_dur = 0;
     bool intaking = false;
-    /// How long the chainbar holds at ALLIANCE_EMPTY with the claw open before DORMANT
-    constexpr uint32_t CHAINBAR_RELEASE_MS = 200;
-    uint32_t chainbar_release_start_ms = 0; ///< pros::millis() when that claw opened
 
     uint32_t last_loop_ms = pros::millis();
     uint32_t worst_period_ms = 0;
@@ -524,26 +498,16 @@ void opcontrol()
         // Update the LCD at ~4 Hz
         if (count % 25 == 0)
         {
-            lcdDebugPrint(0, "Chain %s/%s %.1f->%.1f %dmV", Chainbar::pose_name(chainbar.pose()),
-                          Chainbar::state_name(chainbar.state()), chainbar.get_angle(),
-                          chainbar.target_angle(), chainbar.last_mv());
-            lcdDebugPrint(1, "count: %lld", count);
-            lcdDebugPrint(2, "Lift %s / %s", Lift::state_name(lift.state()), Lift::mode_name(lift.mode()));
-            lcdDebugPrint(3, "winch %.1f  claw %s %.0f deg %d mV", lift.get_position(),
-                          Lift::clamp_name(lift.clamp_target()), lift.get_claw_position(),
-                          lift.last_claw_mv());
-            lcdDebugPrint(4, "tower %d  loader %d mm  home=%d max=%d", lift.get_tower_distance_mm(),
-                          lift.get_loader_distance_mm(), lift.is_home() ? 1 : 0, lift.is_at_max_height() ? 1 : 0);
-            lcdDebugPrint(5, "PTO %s  intake st=%d lift=%d", pto.mode() == Pto::Mode::LIFT ? "LIFT" : "INTAKE",
-                          intake.get_state(), intake.is_lifted() ? 1 : 0);
-            // Commanded = what the code sent; measured = what the motors report back
-            lcdDebugPrint(6, "cmd mV: winch %d  pto %d", lift.last_winch_mv(), pto.last_command_mv());
-            {
-                const auto pto_v = pto_motors.get_voltage_all();
-                lcdDebugPrint(7, "meas mV pto: %d %d %d",
-                              pto_v.size() > 0 ? pto_v[0] : 0, pto_v.size() > 1 ? pto_v[1] : 0,
-                              pto_v.size() > 2 ? pto_v[2] : 0);
-            }
+            lcdDebugPrint(0, "count: %lld", count);
+            lcdDebugPrint(1, "Lift %s %.1f deg -> %.1f", Lift::state_name(lift.state()),
+                          lift.get_position(), lift.target());
+            lcdDebugPrint(2, "Lift vel %.0f deg/s  %d mV", lift.get_velocity(), lift.last_mv());
+            lcdDebugPrint(3, "Intake st=%d  roller %s  flipper %s", intake.get_state(),
+                          roller_mech.is_turning() ? "TURN" : "idle", flipper.is_out() ? "OUT" : "in");
+            lcdDebugPrint(4, "pods L %.1f R %.1f deg", left_pod.get_position() / 100.0,
+                          right_pod.get_position() / 100.0);
+            lcdDebugPrint(5, "dist L %d B %d R %d mm", left_distance_sensor.get_distance(),
+                          back_distance_sensor.get_distance(), right_distance_sensor.get_distance());
         }
         ++count;
         left_mg.move(master.get_analog(ANALOG_LEFT_Y));
@@ -565,84 +529,25 @@ void opcontrol()
                 intake_state = intaking ? 1 : 0;
             intake_pressed_dur = 0;
         }
+        intake.set_state(intake_state);
 
-        // Intake raise. Will drop itself once the distance sensor sees a stack come through
-        if (master.get_digital_new_press(DIGITAL_R2))
-            intake.raise_lift();
-
-        // -- LIFT: L1 hold = up, L2 hold = down, Y = score, B = matchload, A = ML claw --
+        // ------------- LIFT: L1 hold = up, L2 hold = down, holds on release -------------
         if (master.get_digital(DIGITAL_L1))
             lift.move_up();
-        if (master.get_digital(DIGITAL_L2))
-            lift.hold_down();
+        else if (master.get_digital(DIGITAL_L2))
+            lift.move_down();
+
+        // ------------- Y: roller half turn, B: flipper -------------
         if (master.get_digital_new_press(DIGITAL_Y))
-            lift.score();
+            roller_mech.half_turn();
         if (master.get_digital_new_press(DIGITAL_B))
-            lift.matchload();
+            flipper.fire();
 
-        // A: in the matchload pose, toggles whether it waits with the claw open (close on
-        // the piece, then raise) or closed (raise as soon as the loader sees the piece);
-        // holding a piece (PRIMED), opens / closes the claw itself
-        if (master.get_digital_new_press(DIGITAL_A))
-        {
-            lift.toggle_claw();
-            if (lift.mode() == Lift::Mode::MATCHLOAD)
-                master.print(0, 0, "ML claw %-7s", lift.matchload_claw_closed() ? "CLOSED" : "OPEN");
-            else if (lift.mode() == Lift::Mode::PRIMED)
-                master.print(0, 0, "Claw %-10s", lift.is_primed_claw_open() ? "OPEN" : "CLOSED");
-        }
-
-        if (master.get_digital_new_press(DIGITAL_DOWN))
-            sticks.toggle();
-            
-        // RIGHT: chainbar cycle DORMANT -> PIN (pickup) -> NEUTRAL_PIN -> ALLIANCE_EMPTY.
-        // It drops back to DORMANT on its own once ALLIANCE_EMPTY settles; a press while
-        // it is still heading there sends it to DORMANT early.
-        if (master.get_digital_new_press(DIGITAL_RIGHT))
-        {
-            switch (chainbar.pose())
-            {
-            case Chainbar::Pose::DORMANT:     chainbar.pickup_pin(); break;
-            case Chainbar::Pose::PIN:         chainbar.prime_neutral_pin(); break;
-            case Chainbar::Pose::NEUTRAL_PIN: chainbar.prime_alliance_empty(); break;
-            default:                          chainbar.dormant(); break;
-            }
-        }
-        // Settled at ALLIANCE_EMPTY: open the claw, give the piece CHAINBAR_RELEASE_MS to
-        // drop, then return to DORMANT
-        if (chainbar.pose() == Chainbar::Pose::ALLIANCE_EMPTY && chainbar.is_settled())
-        {
-            if (!chainbar.claw_open())
-            {
-                chainbar.toggle_claw();
-                chainbar_release_start_ms = pros::millis();
-            }
-            else if (pros::millis() - chainbar_release_start_ms >= CHAINBAR_RELEASE_MS)
-                chainbar.dormant();
-        }
-
-        // Motors shared by PTO so winch takes priority if moving. Commanding the lift
-        // cancels the intake outright rather than just pausing it: the driver asked for
-        // the lift, so releasing L1 must leave the intake stopped instead of handing the
-        // PTO back and spinning it up again underneath them. R1 is likewise dead while
-        // the lift holds the PTO -- the toggle is cleared again on the next tick.
-        if (lift.wants_pto())
-        {
-            intaking = false;
-            intake_state = 0;
-        }
-        intake.set_state(intake_state);
-        // wants_pto(), not is_busy(): move_up()/hold_down() above only set a flag, so on
-        // the tick the button is first read is_busy() is still false and the intake would
-        // get one more full-voltage tick on the shared motors before the lift shifts.
-        intake.set_inhibited(lift.wants_pto());
-        // Roller mech is lowest priority
-        roller_mech.set_inhibited(lift.wants_pto() || intake.get_state() != 0);
+        // R2 (claw) and DOWN (score macro) arrive with the claw.
 
         intake.update();
-        roller_mech.update();
         lift.update();
-        chainbar.update();
+        flipper.update();
 
         // Work time this iteration (excludes the 10 ms sleep)
         uint32_t work_ms = pros::millis() - iter_start;

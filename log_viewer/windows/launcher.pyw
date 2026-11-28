@@ -13,9 +13,8 @@ the launcher updates itself too. It follows the path planner's launcher
      and the card import);
    - the firmware sources ``tests/log_analysis`` reads relative to its own files
      (``include/config.hpp``, ``include/utilities/math/units.hpp`` and
-     ``src/main.cpp`` for ``robot_config.py``, ``include/hardware/chainbar.hpp`` for
-     the chainbar checks in ``checks.py``), at the same relative place, or the robot
-     constants silently fall back to defaults and the chainbar checks error;
+     ``src/main.cpp`` for ``robot_config.py``), at the same relative place, or the
+     robot constants silently fall back to defaults;
    - from the planner checkout beside this repo, ``src/gui`` and ``src/utilities``
      (theme, title bar, section, polygons, field scale and tint), ``assets/`` (field
      images, team icon) and ``config.yaml`` (the robot's width and length for the
@@ -81,9 +80,8 @@ STARTUP_SECONDS = 12
 EXCLUDE_FILES = ("*.pyc",)
 CACHE_DIRS = ("__pycache__", ".pytest_cache")
 #: Files tests/log_analysis reads relative to itself (parents[2] of tests/log_analysis):
-#: robot_config.py the first three, checks.py chainbar.hpp
-FIRMWARE_FILES = ("include/config.hpp", "include/utilities/math/units.hpp", "src/main.cpp",
-                  "include/hardware/chainbar.hpp")
+#: robot_config.py. (checks.py's chainbar.hpp is a frozen copy inside tests/log_analysis.)
+FIRMWARE_FILES = ("include/config.hpp", "include/utilities/math/units.hpp", "src/main.cpp")
 DEFAULT_CARD = "/mnt/wsl/sdcard"  # MOUNT_POINT in VexAutonomousPlanner/tools/sdcard
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 

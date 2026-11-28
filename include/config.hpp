@@ -7,6 +7,12 @@
 
 namespace Config
 {
+    // REBUILD (2026-11-28): the drive keeps the old robot's gearing (blue 600 rpm geared
+    // 36:48 to 450 rpm on 2.75 in wheels), now 2x11W + 1x5.5W per side. Every MEASURED
+    // value below (effective wheel diameter, track width, kS/kV/kA, angular feedforward,
+    // tracking-wheel diameters and offsets, IMU scale, usable speed fraction) is still
+    // the old robot's, kept as a starting point. Re-measure each on this robot.
+
     // Robot config
     /// Effective wheel diameter, measured from two straight line tests
     constexpr double WHEEL_DIAMETER = 2.65;                                                   ///< Effective wheel diameter in inches (calibrated; nominal is WHEEL_2_75_INCH = 2.76)
@@ -73,9 +79,12 @@ namespace Config
     /// distance-sensor offsets, move with it.
     constexpr int TRACTION_WHEELS_PER_SIDE = 1; ///< Rear pair only since 2026-10-09 (boot 1007 on)
 
-    // Odometry encoder selection
-    constexpr int LEFT_ODOM_MOTOR_INDEX = -1; ///< Left pair agrees to 0.03%; average both
-    constexpr int RIGHT_ODOM_MOTOR_INDEX = 1; ///< Port 15 only; port 9's encoder is faulty
+    // Drive encoder selection: bit i keeps motor i of the side's MotorGroup (main.cpp).
+    // Each side is 11W, 5.5W, 11W. The 5.5W motor is geared 3:1 up to the 11W motors'
+    // 600 rpm, so it turns at the same wheel speed but its encoder counts in different
+    // units; only the two 11W encoders are averaged.
+    constexpr unsigned LEFT_ODOM_MOTOR_MASK = 0b101;  ///< ports 12 and 14
+    constexpr unsigned RIGHT_ODOM_MOTOR_MASK = 0b101; ///< ports 17 and 19
 
     // Velocity Controller Constants
 

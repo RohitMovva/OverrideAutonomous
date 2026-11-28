@@ -89,7 +89,6 @@ def test_firmware_files_land_where_robot_config_looks(launcher):
     assert files[repo / "tests" / "import_logs.py"] == app / "tests" / "import_logs.py"
     # planner_bridge.robot_size() reads <planner root>/config.yaml (LOG_VIEWER_PLANNER)
     assert files[Path("/r/VexAutonomousPlanner/config.yaml")] == app / "planner" / "config.yaml"
-    assert files[repo / "include/hardware/chainbar.hpp"] == root / "include/hardware/chainbar.hpp"
     # ...and those are every firmware file log_analysis reads (a source location in a
     # message or docstring is text, not a read: only parents[...] paths are)
     import re

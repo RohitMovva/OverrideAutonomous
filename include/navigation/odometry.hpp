@@ -104,14 +104,15 @@ private:
     /// Absolute per-motor position in inches. No longer folds in a previous offset --
     /// that only existed to undo the per-tick tare.
     ///
-    /// `trustedIndex` selects a single motor's encoder (-1 keeps every readable one).
+    /// `motorMask` selects which motors' encoders count: bit i set keeps motor i of the
+    /// group (Config::LEFT_ODOM_MOTOR_MASK / RIGHT_ODOM_MOTOR_MASK).
     /// Selection happens HERE, at the read, so that prevLeftPos/prevRightPos and the
     /// reading they are differenced against always describe the same channels. Doing it
     /// later -- seeding the baseline from every channel but averaging one for the
     /// current position -- makes the first tick report the gap between the two
     /// conventions as motion.
     std::vector<double> getMotorPositionsInches(const std::vector<double> &motorPositions,
-                                               int trustedIndex);
+                                               unsigned motorMask);
     /// Capture the current absolute sensor readings as the baseline for the next delta.
     void seedSensorBaseline();
     bool isValidEncoderReading(double newPos, double oldPos, double deltaTime);

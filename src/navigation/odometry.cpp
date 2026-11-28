@@ -38,9 +38,9 @@ void Odometry::reset()
 void Odometry::seedSensorBaseline()
 {
     prevLeftPos = getMotorPositionsInches(leftDrive.get_position_all(),
-                                          Config::LEFT_ODOM_MOTOR_INDEX);
+                                          Config::LEFT_ODOM_MOTOR_MASK);
     prevRightPos = getMotorPositionsInches(rightDrive.get_position_all(),
-                                           Config::RIGHT_ODOM_MOTOR_INDEX);
+                                           Config::RIGHT_ODOM_MOTOR_MASK);
 
     verticalFallback = false;
     lateralFallback = false;
@@ -93,9 +93,9 @@ void Odometry::update()
     const auto rawLeftPositions = leftDrive.get_position_all();
     const auto rawRightPositions = rightDrive.get_position_all();
     std::vector<double> leftPositions =
-        getMotorPositionsInches(rawLeftPositions, Config::LEFT_ODOM_MOTOR_INDEX);
+        getMotorPositionsInches(rawLeftPositions, Config::LEFT_ODOM_MOTOR_MASK);
     std::vector<double> rightPositions =
-        getMotorPositionsInches(rawRightPositions, Config::RIGHT_ODOM_MOTOR_INDEX);
+        getMotorPositionsInches(rawRightPositions, Config::RIGHT_ODOM_MOTOR_MASK);
 
     double verticalPos = 0.0;
     double lateralPos = 0.0;
@@ -321,17 +321,18 @@ double Odometry::getAveragePosition(const std::vector<double> &positions)
 }
 
 std::vector<double> Odometry::getMotorPositionsInches(const std::vector<double> &motorPositions,
-                                                      int trustedIndex)
+                                                      unsigned motorMask)
 {
     // Ignores dced motors to not make everything NaN
     std::vector<double> positions;
     positions.reserve(motorPositions.size());
     for (std::size_t i = 0; i < motorPositions.size(); ++i)
     {
-        // Pin the side to one encoder when a motor's is known bad. Filtering at the read
-        // keeps this in one place: every consumer of prevLeftPos/prevRightPos then sees
-        // the same channels the current reading came from.
-        if (trustedIndex >= 0 && static_cast<int>(i) != trustedIndex)
+        // Skip motors left out of the mask (the 5.5W drive motors, whose encoders count
+        // differently; a known-bad encoder). Filtering at the read keeps this in one
+        // place: every consumer of prevLeftPos/prevRightPos then sees the same channels
+        // the current reading came from.
+        if (i >= 32 || !(motorMask & (1u << i)))
         {
             continue;
         }

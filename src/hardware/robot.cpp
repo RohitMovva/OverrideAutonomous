@@ -27,70 +27,24 @@ namespace
         SLOT_RESET_RIGHT = 2, ///< config.yaml right_reset
         SLOT_RESET_LEFT = 3,  ///< config.yaml left_reset
         SLOT_RESET_FRONT = 4,
-        SLOT_LIFT_HEIGHT = 5, ///< winch deg above home; see Lift::raise_to
-        SLOT_INTAKE_LIFT = 6, ///< intake solenoid; see INTAKE_LIFT_*
-        SLOT_ROLLER = 7,      ///< roller mech on/off; see ROLLER_*
+        SLOT_LIFT_HEIGHT = 5, ///< lift sensor deg above the bottom; see Lift::move_to
+        SLOT_INTAKE_LIFT = 6, ///< old robot only (intake solenoid); ignored
+        SLOT_ROLLER = 7,      ///< old robot only (roller mech on/off); ignored
         SLOT_WAIT_LIFT = 8,   ///< hold until the lift is done; see LIFT_WAIT_*
-        SLOT_CHAINBAR = 9,    ///< chainbar pose; see CHAINBAR_*
-        SLOT_STICKS = 10,     ///< sticks piston; see STICKS_*
+        SLOT_CHAINBAR = 9,    ///< old robot only (chainbar pose); ignored
+        SLOT_STICKS = 10,     ///< old robot only (sticks piston); ignored
     };
 
-    /// lift_state codes. 0 is no command, and the height slot carries a raise instead.
-    constexpr double LIFT_ACTION_HOME = -1.0; ///< back to the matchload pose (the only rest pose)
-    constexpr double LIFT_ACTION_SCORE = 1.0;
-    constexpr double LIFT_ACTION_MATCHLOAD = 2.0;
-    constexpr double LIFT_ACTION_GRAB = 3.0; ///< hold the claw closed in the matchload pose, no raise
-    /// Was matchload at the vertical-stack clamp width. The clamp has one matchload width,
-    /// so it is plain matchload now; kept so routes that carry it still run.
-    constexpr double LIFT_ACTION_MATCHLOAD_STACK = 4.0;
-    /// Matchload, but the take raises while the claw closes instead of holding
-    /// Lift::CLAW_CLOSE_MS first. One take only (Lift::matchload).
-    constexpr double LIFT_ACTION_MATCHLOAD_FAST = 5.0;
-    /// Matchload with the claw waiting closed: the take raises as soon as the loader
-    /// sees the piece (Lift::set_matchload_claw_closed). Sticks for the re-arm after a
-    /// score until a 2 / 4 / 5 / 8 opens it again.
-    constexpr double LIFT_ACTION_MATCHLOAD_CLOSED = 6.0;
-    /// Open the claw where the lift is, without moving it (Lift::open_claw): drops a held
-    /// piece in PRIMED, undoes a grab / claw-closed wait in MATCHLOAD.
-    constexpr double LIFT_ACTION_OPEN_CLAW = 7.0;
-    /// Matchload with the winch pushed down at full voltage, no floor, until the next lift
-    /// command or a loader take (Lift::push_down): claw open (8) or closed (9). Sets
-    /// set_matchload_claw_closed like 2 / 6, and sticks: the return after a score pushes
-    /// down again, until a -1 / 2 / 4 / 5 / 6.
-    constexpr double LIFT_ACTION_PUSH_DOWN = 8.0;
-    constexpr double LIFT_ACTION_PUSH_DOWN_CLOSED = 9.0;
-
-    /// intake_lift codes. 0 is no command rather than "down": every point carries every
-    /// slot, so a 0-means-down would drop a raised intake at the next action point.
-    constexpr double INTAKE_LIFT_UP = 1.0;
-    constexpr double INTAKE_LIFT_DOWN = -1.0;
-
-    /// roller codes. 0 is no command, so the mech stays as the last point that set it.
-    /// The colour it turns to is RollerMech's target, set in main, not the route's.
-    constexpr double ROLLER_ENABLE = 1.0;
-    constexpr double ROLLER_DISABLE = -1.0;
-    /// Enable, and take the PTO even off a moving lift: cancels the lift (Lift::stop),
-    /// which then has no winch hold and falls if raised. Lasts until the next lift
-    /// command or a ROLLER_DISABLE.
-    constexpr double ROLLER_FORCE = 2.0;
-
-    /// chainbar codes (Chainbar::Pose). 0 is no command, so the bar holds the last pose.
-    constexpr double CHAINBAR_DORMANT = -1.0;
-    constexpr double CHAINBAR_STACK = 1.0;
-    constexpr double CHAINBAR_PIN = 2.0;
-    constexpr double CHAINBAR_ALLIANCE_EMPTY = 3.0;
-    constexpr double CHAINBAR_ALLIANCE_PIN = 4.0;
-    constexpr double CHAINBAR_NEUTRAL_PIN = 5.0;
-
-    /// sticks codes. 0 is no command, so the piston stays as the last point left it.
-    /// Down is retracted, which is how the robot boots.
-    constexpr double STICKS_UP = 1.0;
-    constexpr double STICKS_DOWN = -1.0;
+    /// lift_state codes. 0 is no command, and the height slot carries a move instead.
+    /// The old robot's other codes (score 1, matchload 2/4/5/6, grab 3, open claw 7,
+    /// push down 8/9) belonged to its cascade and claw; they are logged and ignored until
+    /// the new claw and its action slots are in.
+    constexpr double LIFT_ACTION_HOME = -1.0; ///< back to the bottom (Lift::return_home)
 
     /// wait_lift code. 0 is no wait.
     constexpr double LIFT_WAIT_ON = 1.0;
     /// Longest a wait_lift hold lasts before the route moves on regardless, so a jammed
-    /// lift cannot eat the rest of auton. At least Lift::HEIGHT_TIMEOUT_MS.
+    /// lift cannot eat the rest of auton. At least Lift::MOVE_TIMEOUT_MS.
     constexpr uint32_t LIFT_WAIT_TIMEOUT_MS = 4000;
 
     /// Robot::m_pendingResets bits
@@ -165,7 +119,7 @@ namespace
 }
 
 Robot::Robot()
-    : m_leftDrivetrain(nullptr), m_rightDrivetrain(nullptr), m_inertial(nullptr), m_driveController(nullptr), m_ramseteController(nullptr), m_localization(nullptr), m_isFollowingTrajectory(false), m_intake(nullptr), m_lift(nullptr), m_roller(nullptr), m_chainbar(nullptr), m_sticks(nullptr), m_rollerForced(false)
+    : m_leftDrivetrain(nullptr), m_rightDrivetrain(nullptr), m_inertial(nullptr), m_driveController(nullptr), m_ramseteController(nullptr), m_localization(nullptr), m_isFollowingTrajectory(false), m_intake(nullptr), m_lift(nullptr)
 {
     // Default constructor initializes all pointers to null
     // Robot will not be functional until proper initialization
@@ -179,11 +133,8 @@ Robot::Robot(pros::MotorGroup *leftDrivetrain,
              RamseteController *ramseteController,
              std::unique_ptr<ILocalization> localization,
              Intake *intake,
-             Lift *lift,
-             RollerMech *roller,
-             Chainbar *chainbar,
-             EnhancedDigitalOut *sticks)
-    : m_leftDrivetrain(leftDrivetrain), m_rightDrivetrain(rightDrivetrain), m_controller(controller), m_inertial(inertial), m_driveController(driveController), m_ramseteController(ramseteController), m_localization(std::move(localization)), m_isFollowingTrajectory(false),m_intake(intake), m_lift(lift), m_roller(roller), m_chainbar(chainbar), m_sticks(sticks), m_rollerForced(false)
+             Lift *lift)
+    : m_leftDrivetrain(leftDrivetrain), m_rightDrivetrain(rightDrivetrain), m_controller(controller), m_inertial(inertial), m_driveController(driveController), m_ramseteController(ramseteController), m_localization(std::move(localization)), m_isFollowingTrajectory(false),m_intake(intake), m_lift(lift)
 {
     // Validate all pointer parameters
     if (!leftDrivetrain)
@@ -433,19 +384,6 @@ void Robot::processTrajectory(const TrajectoryPoint &tp, bool hold)
     m_localization->setDriveVoltages(voltages.left, voltages.right);
 }
 
-void Robot::updateRoller()
-{
-    if (!m_roller)
-        return;
-    // Lowest priority on the PTO, as in opcontrol. Ticked after the intake so a stopped
-    // intake releasing the motors cannot cut a roller cycle short on the same tick.
-    // A ROLLER_FORCE point drops the lift from that check: the lift was stopped there
-    // and gets the PTO back with its next command, which clears m_rollerForced.
-    m_roller->set_inhibited((m_lift && m_lift->wants_pto() && !m_rollerForced) ||
-                            (m_intake && m_intake->get_state() != 0));
-    m_roller->update();
-}
-
 void Robot::processAction(const ActionPoint &ap)
 {
     Logger::getInstance()->log("Executing action with %zu parameters", ap.actions.size());
@@ -466,182 +404,49 @@ void Robot::processAction(const ActionPoint &ap)
 
     m_intake->set_state(static_cast<int>(slot(SLOT_INTAKE)));
 
-    const double intake_lift = slot(SLOT_INTAKE_LIFT);
-    if (is(intake_lift, INTAKE_LIFT_UP))
+    // Slots for mechanisms the old robot had and this one does not. A route exported for
+    // the old robot still carries them; say so rather than silently dropping the command.
+    const struct
     {
-        m_intake->raise_lift();
-    }
-    else if (is(intake_lift, INTAKE_LIFT_DOWN))
+        std::size_t index;
+        const char *name;
+    } retired[] = {
+        {SLOT_INTAKE_LIFT, "intake_lift"},
+        {SLOT_ROLLER, "roller"},
+        {SLOT_CHAINBAR, "chainbar"},
+        {SLOT_STICKS, "sticks"},
+    };
+    for (const auto &r : retired)
     {
-        m_intake->lower_lift();
-    }
-    else if (intake_lift != 0.0)
-    {
-        Logger::getInstance()->logError("Intake lift action %f not implemented", intake_lift);
-    }
-
-    const double roller = slot(SLOT_ROLLER);
-    if (roller != 0.0)
-    {
-        if (!m_roller)
+        const double value = slot(r.index);
+        if (value != 0.0)
         {
-            Logger::getInstance()->logError("Roller action %f ignored: no roller mech", roller);
-        }
-        else if (is(roller, ROLLER_ENABLE))
-        {
-            // Also on a point where the mech is already enabled: it marks where the
-            // route wants the PTO in INTAKE mode ahead of the next roller.
-            m_roller->set_enabled(true);
-            m_roller->prime_pto();
-        }
-        else if (is(roller, ROLLER_FORCE))
-        {
-            // Cancel the lift so it stops requesting LIFT every tick; it is not resumed
-            if (m_lift && m_lift->wants_pto())
-            {
-                Logger::getInstance()->log("Roller force: cancelling lift at %.1f deg",
-                                           m_lift->get_position());
-                m_lift->stop();
-            }
-            m_rollerForced = true;
-            m_roller->set_enabled(true);
-            m_roller->prime_pto();
-        }
-        else if (is(roller, ROLLER_DISABLE))
-        {
-            m_rollerForced = false;
-            m_roller->set_enabled(false);
-        }
-        else
-        {
-            Logger::getInstance()->logError("Roller action %f not implemented", roller);
+            Logger::getInstance()->logError("%s action %f ignored: no such mechanism on this robot",
+                                            r.name, value);
         }
     }
 
     const double lift_state = slot(SLOT_LIFT_STATE);
     const double lift_height = slot(SLOT_LIFT_HEIGHT);
-    // Any lift command takes the PTO back from a forced roller
-    if (lift_state != 0.0 || lift_height != 0.0)
-        m_rollerForced = false;
     if (lift_state != 0.0)
     {
-        // A score may carry a height: score there without the tower sensor (Lift::score_at).
-        // Any other lift_state owns the point and the height is dropped.
-        const bool score_at_height = is(lift_state, LIFT_ACTION_SCORE) && lift_height != 0.0;
-        if (lift_height != 0.0 && !score_at_height)
+        if (lift_height != 0.0)
         {
             Logger::getInstance()->logError("lift_height %.1f ignored: lift_state %.1f owns the point",
                                             lift_height, lift_state);
         }
-
         if (is(lift_state, LIFT_ACTION_HOME))
         {
             m_lift->return_home();
         }
-        else if (score_at_height)
-        {
-            m_lift->score_at(lift_height);
-        }
-        else if (is(lift_state, LIFT_ACTION_SCORE))
-        {
-            m_lift->score();
-        }
-        else if (is(lift_state, LIFT_ACTION_MATCHLOAD) ||
-                 is(lift_state, LIFT_ACTION_MATCHLOAD_STACK))
-        {
-            m_lift->set_matchload_claw_closed(false);
-            m_lift->matchload();
-        }
-        else if (is(lift_state, LIFT_ACTION_MATCHLOAD_FAST))
-        {
-            m_lift->set_matchload_claw_closed(false);
-            m_lift->matchload(true);
-        }
-        else if (is(lift_state, LIFT_ACTION_MATCHLOAD_CLOSED))
-        {
-            m_lift->set_matchload_claw_closed(true);
-            m_lift->matchload();
-        }
-        else if (is(lift_state, LIFT_ACTION_PUSH_DOWN) ||
-                 is(lift_state, LIFT_ACTION_PUSH_DOWN_CLOSED))
-        {
-            m_lift->set_matchload_claw_closed(is(lift_state, LIFT_ACTION_PUSH_DOWN_CLOSED));
-            m_lift->push_down();
-        }
-        else if (is(lift_state, LIFT_ACTION_GRAB))
-        {
-            m_lift->grab();
-        }
-        else if (is(lift_state, LIFT_ACTION_OPEN_CLAW))
-        {
-            m_lift->open_claw();
-        }
         else
         {
-            Logger::getInstance()->logError("Lift action %f not implemented", lift_state);
+            Logger::getInstance()->logError("Lift action %f not supported on this robot yet", lift_state);
         }
     }
     else if (lift_height != 0.0)
     {
-        m_lift->raise_to(lift_height);
-    }
-
-    const double chainbar = slot(SLOT_CHAINBAR);
-    if (chainbar != 0.0)
-    {
-        if (!m_chainbar)
-        {
-            Logger::getInstance()->logError("Chainbar action %f ignored: no chainbar", chainbar);
-        }
-        else if (is(chainbar, CHAINBAR_DORMANT))
-        {
-            m_chainbar->dormant();
-        }
-        else if (is(chainbar, CHAINBAR_STACK))
-        {
-            m_chainbar->pickup_stack();
-        }
-        else if (is(chainbar, CHAINBAR_PIN))
-        {
-            m_chainbar->pickup_pin();
-        }
-        else if (is(chainbar, CHAINBAR_ALLIANCE_EMPTY))
-        {
-            m_chainbar->prime_alliance_empty();
-        }
-        else if (is(chainbar, CHAINBAR_ALLIANCE_PIN))
-        {
-            m_chainbar->prime_alliance_pin();
-        }
-        else if (is(chainbar, CHAINBAR_NEUTRAL_PIN))
-        {
-            m_chainbar->prime_neutral_pin();
-        }
-        else
-        {
-            Logger::getInstance()->logError("Chainbar action %f not implemented", chainbar);
-        }
-    }
-
-    const double sticks = slot(SLOT_STICKS);
-    if (sticks != 0.0)
-    {
-        if (!m_sticks)
-        {
-            Logger::getInstance()->logError("Sticks action %f ignored: no sticks piston", sticks);
-        }
-        else if (is(sticks, STICKS_UP))
-        {
-            m_sticks->set_state(true);
-        }
-        else if (is(sticks, STICKS_DOWN))
-        {
-            m_sticks->set_state(false);
-        }
-        else
-        {
-            Logger::getInstance()->logError("Sticks action %f not implemented", sticks);
-        }
+        m_lift->move_to(lift_height);
     }
 
     // After the lift command above, so a point can both start a move and wait on it.
@@ -930,27 +735,13 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
         if (m_localization){
             m_localization->update();
         }
-        if (m_intake){
-            // The lift owns the PTO while it moves; the commanded intake state is kept
-            // underneath and resumes once the lift settles.
-            m_intake->set_inhibited(m_lift && m_lift->wants_pto());
+        if (m_intake)
+        {
             m_intake->update();
         }
-        updateRoller();
-
         if (m_lift)
         {
-            // Lets a take while driving into a piece close ahead of it
-            if (m_localization)
-            {
-                m_lift->set_drive_speed(0.5 * (m_localization->getLeftVelocity().linear +
-                                               m_localization->getRightVelocity().linear));
-            }
             m_lift->update();
-        }
-        if (m_chainbar)
-        {
-            m_chainbar->update();
         }
 
         // Odometry hold: with no valid sensor baseline the pose is frozen, and following
@@ -1089,9 +880,7 @@ bool Robot::liftSettled() const
 
 bool Robot::liftWaitDone() const
 {
-    // A push down never settles (it keeps pulling until the next command): done once down
-    return !m_lift || m_lift->is_settled() || m_lift->score_released() ||
-           m_lift->push_down_reached();
+    return !m_lift || m_lift->is_settled();
 }
 
 bool Robot::waitForLift(uint32_t timeout_ms)
@@ -1118,13 +907,7 @@ bool Robot::waitForLift(uint32_t timeout_ms)
         }
         if (m_intake)
         {
-            m_intake->set_inhibited(m_lift->wants_pto());
             m_intake->update();
-        }
-        updateRoller();
-        if (m_chainbar)
-        {
-            m_chainbar->update();
         }
 
         // Checked AFTER the first update() so the settle test reads targets the lift

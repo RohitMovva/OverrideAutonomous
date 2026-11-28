@@ -112,8 +112,10 @@ MIN_STEADY_TICKS = 10
 #: LOCKOUT_MAX_S by up to one period either side.
 LOCKOUT_SLACK_S = 0.2
 
-# test_chainbar.py: read from include/hardware/chainbar.hpp on first use
-_CHAINBAR_HPP = Path(__file__).resolve().parents[2] / "include" / "hardware" / "chainbar.hpp"
+# test_chainbar.py: read on first use from a frozen copy of the old robot's
+# include/hardware/chainbar.hpp (tag planes-bot-final). The chainbar left the robot in the
+# 2026-11-28 rebuild, so only old logs have CHAINBAR lines to judge.
+_CHAINBAR_HPP = Path(__file__).resolve().parent / "legacy" / "chainbar.hpp"
 _CONST_RE = re.compile(r"static constexpr \w+ (\w+) = ([-\d.]+);")
 #: A command can land up to one 10 ms tick before the first update() logs it, and the
 #: log timestamps are whole ms.

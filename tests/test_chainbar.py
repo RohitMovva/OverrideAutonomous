@@ -25,8 +25,8 @@ from log_analysis.chainbar_parser import (
 )
 
 LOG_DIR = Path(__file__).parent / "logs"
-# Numeric constants from include/hardware/chainbar.hpp, so the tests judge against what
-# was flashed. The real-log invariants (their thresholds, messages and logic) live in
+# Numeric constants from the old robot's chainbar.hpp (frozen in
+# log_analysis/legacy/; the chainbar left the robot in the 2026-11-28 rebuild). The real-log invariants (their thresholds, messages and logic) live in
 # log_analysis/checks.py, shared with the log viewer's Findings panel.
 _C = checks.chainbar_constants()
 
