@@ -2,6 +2,9 @@
 #include <malloc.h>  // mallinfo() — heap-usage diagnostics (temporary)
 #include <array>
 #include <cmath>
+#include <cstdio>
+#include <optional>
+#include "utilities/sd_lock.hpp"
 #include "utilities/build_stamp.hpp"
 
 // LLEMU debug lines. Any task may format them; only LVGL's own task draws them.
@@ -180,6 +183,62 @@ RouteSelector route_selector(trajectory);
 // std::vector< std::string > routes = std::vector< std::string >{"skills8.1", "skills8.2"};
 std::vector<std::string> routes;
 std::vector<Trajectory> trajectories;
+
+/// Validation test T6 (disturbance recovery): a start-pose offset read from the card.
+/// `/usd/start_offset.txt` holds one line, "<lateral_in> <heading_deg>". The robot is
+/// placed in the jig as usual but is TOLD it starts offset from the route's first
+/// sample, in that sample's frame: +lateral = told it is to the left of the path,
+/// +heading = told it is rotated counter-clockwise. The controller therefore sees a
+/// real tracking error at t=0 and must steer it out, and the log shows that recovery
+/// against the estimated pose (the only pose the controller ever has).
+/// Applies only to routes in the suite/ folder, so a file left on the card can never
+/// shift a competition route. Delete the file to turn the offset off.
+static const char *START_OFFSET_PATH = "/usd/start_offset.txt";
+static constexpr double START_OFFSET_MAX_LATERAL_IN = 6.0;
+static constexpr double START_OFFSET_MAX_HEADING_DEG = 30.0;
+
+static std::optional<Pose> testStartOffset(const std::string &route_id, const Trajectory &traj)
+{
+    if (route_id.rfind("suite/", 0) != 0)
+    {
+        return std::nullopt;
+    }
+    std::string line;
+    {
+        SdLock lock;
+        std::ifstream file(START_OFFSET_PATH);
+        if (!file.is_open() || !std::getline(file, line))
+        {
+            return std::nullopt;
+        }
+    }
+    double lateral_in = 0.0, heading_deg = 0.0;
+    if (std::sscanf(line.c_str(), "%lf %lf", &lateral_in, &heading_deg) != 2 ||
+        !std::isfinite(lateral_in) || !std::isfinite(heading_deg) ||
+        std::fabs(lateral_in) > START_OFFSET_MAX_LATERAL_IN ||
+        std::fabs(heading_deg) > START_OFFSET_MAX_HEADING_DEG)
+    {
+        logger->logError("STARTOFFSET ignored: '%s' (want \"<lateral_in> <heading_deg>\", "
+                         "|lateral| <= %.0f in, |heading| <= %.0f deg)",
+                         line.c_str(), START_OFFSET_MAX_LATERAL_IN, START_OFFSET_MAX_HEADING_DEG);
+        return std::nullopt;
+    }
+    // Same sample followTrajectory() takes its initial pose from (index 0 is not a sample).
+    const auto *first = std::get_if<TrajectoryPoint>(&traj.getByIndex(1));
+    if (first == nullptr)
+    {
+        logger->logError("STARTOFFSET ignored: route has no first trajectory sample");
+        return std::nullopt;
+    }
+    const double heading_rad = heading_deg * M_PI / 180.0;
+    Pose told(first->x - std::sin(first->theta) * lateral_in,
+              first->y + std::cos(first->theta) * lateral_in,
+              first->theta + heading_rad);
+    logger->log("STARTOFFSET route=%s lateral_in=%.2f heading_deg=%.2f planned=%f %f %f told=%f %f %f",
+                route_id.c_str(), lateral_in, heading_deg, first->x, first->y, first->theta,
+                told.x, told.y, told.theta);
+    return told;
+}
 
 /**
  * Log a COMPSTATE line on entry to a competition mode, so a log shows why a run ended.
@@ -379,7 +438,7 @@ void autonomous()
             // during the run is picked up after it.
             if (route_selector.prepareForRun())
             {
-                robot->followTrajectory(trajectory);
+                robot->followTrajectory(trajectory, testStartOffset(route_selector.loaded(), trajectory));
             }
             route_selector.finishRun();
         } else {
