@@ -1,0 +1,48 @@
+# Lift banding optimizer
+
+Finds rubber-band post locations and band counts for the new robot's lift: a 6-bar
+first stage, a middle tower, and a 4-bar second stage geared 1:1 to the first. One
+100 rpm motor drives the crank through 12:48. The model is a Python port of
+[optimal-dr4b](https://github.com/pgupta9204/optimal-dr4b)'s physics: virtual-work
+gravity torque, Gent-law band tension, and the "balanced" flatness objective. It is
+generalised so that a band can join any two links.
+
+```bash
+tests/.venv/bin/python tools/lift_banding/banding.py --plot      # report + tests/output/lift_banding/banding_64.png
+tests/.venv/bin/python tools/lift_banding/banding.py --band 32 --payload 1.0
+tests/.venv/bin/python -m pytest tools/lift_banding -q           # linkage closure + travel checks
+```
+
+## Model (`lift_model.json`)
+
+Read from the Onshape assembly on 2026-11-23 through the REST API. Pivots come from
+revolute-mate origins. Masses come from Onshape part masses, summed per rigid body
+(parts joined by fastened mates). The travel comes from the document's
+`1069A_lift_down.gltf` / `1069Aliftup.gltf` exports.
+
+| | |
+|---|---|
+| Stage 1 | tower pivots 2.5 in apart; lower bars 4.5 in; long bar 10.5 in; upper bars 6.0 in, 3.0 in apart |
+| Stage 2 | 13.5 in bars, 2.5 in apart, angle = 180 deg - theta (60T gear pair) |
+| Travel | theta -44.4 deg (down, CAD pose) to 64.6 deg (up); the glTF down export is at -43.6 deg |
+| Moving mass | 6.13 lb (end effector 2.42, middle tower 2.11) |
+| Payload | 0.72 lb pin + cup, **estimated** from CAD volume; weigh a real one |
+
+If the CAD changes, re-read the pivots and masses. The extraction was a one-off
+script that grouped parts by mate connectivity.
+
+## Limitations
+
+- The band constants are the reference tool's #64/#32 presets, not measured on our
+  bands. Band **counts** scale with them; post **locations** are much less sensitive.
+  Check the count on the robot (the lift should float at mid-travel when carrying half
+  a payload).
+- The optimizer only checks interference in 2D (bar centrelines and the 60T gear
+  `keepouts`). Its top pick, bands across the stage-2 bars, does NOT fit the robot once
+  posts carry 1 in washers. On 2026-11-25 a separate 3D check, run against the glTF
+  exports' part boxes over the whole travel, chose the layout that is in the CAD:
+  8 #64 bands per side, double-wrapped, from the stage-1 lower bar (3.0 in from its
+  tower pivot) to the long bar (1.0 in from its pivot, 0.5 in off centre), mounted
+  outboard of the bars. It needs at most 32% of motor stall carrying a piece. The 3D
+  check is not part of this tool yet.
+- Friction and dynamics are ignored. This is a static balance only.
