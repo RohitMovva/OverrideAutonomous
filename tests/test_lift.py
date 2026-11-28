@@ -11,33 +11,26 @@ Two layers:
 A failure on a real log is a finding about the robot, not a broken test. Do not loosen a
 threshold to make a log pass; each assertion names the source location responsible.
 
+The invariants' thresholds (V5_MV_LIMIT, MAX_LOWER_MV, ...), messages and logic live in
+log_analysis/checks.py (shared with the log viewer's Findings panel); the docstrings
+there state each one.
+
 Run:  pytest tests/test_lift.py -v
 """
 
 from __future__ import annotations
 
-import math
 from pathlib import Path
 
 import pytest
 
+from log_analysis import checks
 from log_analysis.lift_parser import (
     parse_lift_log,
     lift_sessions_with_data,
 )
 
 LOG_DIR = Path(__file__).parent / "logs"
-
-# Lift::MAX_VOLTAGE, and the V5 range move_voltage clamps to anyway.
-V5_MV_LIMIT = 12000
-# Lift::MAX_LOWER_MV -- gravity already helps, so the winch is never driven down harder.
-MAX_LOWER_MV = 10000
-# Lift::MAX_HEIGHT_DEG -- drive() cuts upward command at the cap.
-MAX_HEIGHT_DEG = 2000.0
-# Pto::SHIFT_TIME_MS, the window where own=0 is legitimate while the gears mesh.
-SHIFT_TIME_MS = 150
-# Lift::CLAW_SQUEEZE_MV -- what a closed claw keeps pushing with once it is shut.
-CLAW_SQUEEZE_MV = 3000
 
 SYNTHETIC_LOG = """\
 [00:00:00.000] [INFO] Logger initialized successfully
@@ -210,150 +203,55 @@ def lift_ticks(request):
     return request.param, sessions, ticks
 
 
+def _check(check_id: str, lift_ticks) -> None:
+    """pytest's outcome for a shared check (log_analysis/checks.py)."""
+    name, sessions, _ticks = lift_ticks
+    result = checks.run_check(check_id, name, sessions)
+    if result.status == "skip":
+        pytest.skip(result.message)
+    assert result.passed, result.message
+
+
 def test_no_nan_in_lift_fields(lift_ticks):
-    """No NaN/inf should reach the lift log: it means a bad PID computation."""
-    name, _sessions, ticks = lift_ticks
-    bad = 0
-    for tk in ticks:
-        for v in (tk.winch_tgt, tk.winch_act, tk.ang_tgt, tk.ang_set, tk.ang_act,
-                  tk.clamp_act):
-            if v is not None and not math.isfinite(v):
-                bad += 1
-    assert bad == 0, f"{name}: {bad} non-finite lift values (check the angler PID math)"
+    """checks: no_nan_in_lift_fields"""
+    _check("no_nan_in_lift_fields", lift_ticks)
 
 
 def test_claw_rests_after_its_move(lift_ticks):
-    """Once a claw move's time is up, the motor must back off (timed claw motor logs).
-
-    An open that is done brakes (mv=0); a close that is done squeezes at no more than
-    CLAW_SQUEEZE_MV. Anything else is the claw stalled against its stop at full voltage
-    for as long as it sits there, which overheats it. See Lift::apply_end_effector.
-    """
-    name, _sessions, ticks = lift_ticks
-    for tk in ticks:
-        if tk.clamp_mv is None or not tk.clamp_done:
-            continue
-        if tk.clamp_tgt == "OPEN":
-            assert tk.clamp_mv == 0, (
-                f"{name}: claw still driven {tk.clamp_mv} mV after its open finished "
-                "(Lift::apply_end_effector should brake)")
-        else:
-            assert abs(tk.clamp_mv) <= CLAW_SQUEEZE_MV, (
-                f"{name}: closed claw driven {tk.clamp_mv} mV after closing, past "
-                f"CLAW_SQUEEZE_MV={CLAW_SQUEEZE_MV} (Lift::apply_end_effector)")
+    """checks: claw_rests_after_its_move"""
+    _check("claw_rests_after_its_move", lift_ticks)
 
 
 def test_err_matches_target_minus_actual(lift_ticks):
-    """The logged err column must equal target-actual (guards field ordering).
-
-    Both come from Lift::log_debug_state; a mismatch means either a parser bug or the
-    log columns drifted out of order. Tolerance covers %.1f rounding.
-    """
-    name, _sessions, ticks = lift_ticks
-    for tk in ticks:
-        for tgt, act, err, who in ((tk.winch_tgt, tk.winch_act, tk.winch_err, "winch"),
-                                   (tk.ang_tgt, tk.ang_act, tk.ang_err, "angler")):
-            if tgt is None:
-                continue  # no angler from 2026-10-09
-            assert abs((tgt - act) - err) < 0.2, (
-                f"{name}: {who} err column ({err}) != tgt-act ({tgt - act:.1f})")
+    """checks: err_matches_target_minus_actual"""
+    _check("err_matches_target_minus_actual", lift_ticks)
 
 
 def test_commands_within_voltage_limits(lift_ticks):
-    """Every logged motor command must sit inside the V5 +/-12000 mV range."""
-    name, _sessions, ticks = lift_ticks
-    for tk in ticks:
-        for mv, who in ((tk.winch_mv, "winch"), (tk.ang_mv, "angler"),
-                        (tk.roller_mv, "roller"), (tk.clamp_mv, "claw")):
-            if mv is None:
-                continue
-            assert abs(mv) <= V5_MV_LIMIT + 1, (
-                f"{name}: {who} command {mv} mV exceeds the +/-{V5_MV_LIMIT} clamp "
-                "(Lift::drive / apply_end_effector should clamp before move_voltage)")
+    """checks: commands_within_voltage_limits"""
+    _check("commands_within_voltage_limits", lift_ticks)
 
 
 def test_winch_respects_lowering_cap(lift_ticks):
-    """Downward winch command is capped at MAX_LOWER_MV in Lift::drive().
-
-    Gravity already helps on the way down, and a winch driven down harder than the
-    cascade falls pays out string faster than it is taken up -- that is how the spool
-    tangles. A command past the cap means drive() was bypassed.
-    """
-    name, _sessions, ticks = lift_ticks
-    for tk in ticks:
-        assert tk.winch_mv >= -(MAX_LOWER_MV + 1), (
-            f"{name}: winch driven {tk.winch_mv} mV down, past the "
-            f"MAX_LOWER_MV={MAX_LOWER_MV} cap in Lift::drive()")
+    """checks: winch_respects_lowering_cap"""
+    _check("winch_respects_lowering_cap", lift_ticks)
 
 
 def test_no_upward_drive_at_height_cap(lift_ticks):
-    """Lift::drive() zeroes upward command at or above MAX_HEIGHT_DEG."""
-    name, _sessions, ticks = lift_ticks
-    for tk in ticks:
-        if tk.winch_act >= MAX_HEIGHT_DEG:
-            assert tk.winch_mv <= 0, (
-                f"{name}: winch driven {tk.winch_mv} mV up at {tk.winch_act:.1f} deg, "
-                f"at/above the MAX_HEIGHT_DEG={MAX_HEIGHT_DEG:.0f} cap")
+    """checks: no_upward_drive_at_height_cap"""
+    _check("no_upward_drive_at_height_cap", lift_ticks)
 
 
 def test_winch_not_commanded_without_pto(lift_ticks):
-    """A winch command while own=0 goes nowhere, and Lift::drive() says nothing about it.
-
-    Legitimate for up to Pto::SHIFT_TIME_MS while the gears mesh. A longer run means the
-    lift is being told to move with the intake holding the motors -- the failure mode
-    that looks exactly like a mechanical stall in the prose log.
-    """
-    name, sessions, _ticks = lift_ticks
-    for s in sessions:
-        run_start = None
-        for tk in s.ticks:
-            if tk.winch_mv != 0 and not tk.own:
-                run_start = tk.t if run_start is None else run_start
-                held_ms = (tk.t - run_start) * 1000.0
-                assert held_ms <= SHIFT_TIME_MS * 2, (
-                    f"{name}: boot #{s.index} commanded the winch {tk.winch_mv} mV for "
-                    f"{held_ms:.0f} ms while the PTO was {tk.pto}/own=0 "
-                    f"(> 2x Pto::SHIFT_TIME_MS={SHIFT_TIME_MS}); "
-                    "the motors never saw it")
-            else:
-                run_start = None
+    """checks: winch_not_commanded_without_pto"""
+    _check("winch_not_commanded_without_pto", lift_ticks)
 
 
 def test_winch_moves_when_driven(lift_ticks):
-    """A winch held at full voltage must actually be moving.
-
-    This is the boot-0161 failure: HEIGHT_MOVE pushed MAX_VOLTAGE for 1.8 s and the
-    cascade went 204.7 -> 211.3 deg, ~3.6 deg/s against the ~550 deg/s a healthy raise
-    manages. Lift::update()'s HEIGHT_MOVE has no stall check of its own, so this is
-    where it gets caught. Only full-voltage stretches count, so the slew ramp and the
-    gentler HEIGHT_APPROACH_MV / LOADING_CLEAR_MV moves do not trip it.
-    """
-    name, sessions, _ticks = lift_ticks
-    stall_ms = 400.0
-    min_deg_per_s = 30.0
-    for s in sessions:
-        run = []
-        for tk in s.ticks + [None]:
-            driving = tk is not None and tk.own and abs(tk.winch_mv) >= V5_MV_LIMIT
-            if driving:
-                run.append(tk)
-                continue
-            if len(run) >= 2:
-                span_ms = (run[-1].t - run[0].t) * 1000.0
-                moved = abs(run[-1].winch_act - run[0].winch_act)
-                if span_ms >= stall_ms:
-                    rate = moved / (span_ms / 1000.0)
-                    assert rate >= min_deg_per_s, (
-                        f"{name}: boot #{s.index} winch stalled -- {run[0].winch_mv} mV "
-                        f"for {span_ms:.0f} ms moved {moved:.1f} deg ({rate:.1f} deg/s) "
-                        f"in state {run[0].state} at {run[0].winch_act:.1f} deg. "
-                        "Something is mechanically jammed, or the claw is hooked.")
-            run = []
+    """checks: winch_moves_when_driven"""
+    _check("winch_moves_when_driven", lift_ticks)
 
 
 def test_timestamps_monotonic_within_session(lift_ticks):
-    """Lift samples within one boot must be time-ordered (sane parse/clock)."""
-    name, sessions, _ticks = lift_ticks
-    for s in sessions:
-        ts = [tk.t for tk in s.ticks]
-        assert ts == sorted(ts), f"{name}: boot #{s.index} lift samples out of time order"
+    """checks: lift_timestamps_monotonic_within_session"""
+    _check("lift_timestamps_monotonic_within_session", lift_ticks)

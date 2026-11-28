@@ -55,14 +55,19 @@ class CardLog:
 
 
 def find_card_logs(card: Path) -> list[CardLog]:
-    """Boot files (logs/boot_NNNN.txt) by number, then legacy dumps."""
+    """Boot files (logs/boot_NNNN.txt) by number, then legacy dumps.
+
+    With no logs/ folder on the card the firmware writes boot_NNNN.txt to the card
+    root instead (Logger::generateLogFilename), so the root is searched too.
+    """
     found: list[CardLog] = []
     logs_dir = card / "logs"
-    if logs_dir.is_dir():
-        for p in logs_dir.iterdir():
-            m = BOOT_FILE_RE.match(p.name)
-            if m and p.is_file():
-                found.append(CardLog(p, "boot", int(m.group(1))))
+    for folder in (logs_dir, card):
+        if folder.is_dir():
+            for p in folder.iterdir():
+                m = BOOT_FILE_RE.match(p.name)
+                if m and p.is_file():
+                    found.append(CardLog(p, "boot", int(m.group(1))))
     found.sort(key=lambda c: c.boot or 0)
     legacy: list[CardLog] = []
     for folder in (card, logs_dir):

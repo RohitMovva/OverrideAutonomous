@@ -24,9 +24,16 @@ pip install -r tests/requirements.txt
   distance-integral drift, regime-split wheel gain (straight/arc/in-place-turn), steady-state gain & left/right asymmetry, setpoint feasibility, saturation cost
 - `log_analysis/plots.py` / `log_analysis/animate.py` — figures and field animations
 - `log_analysis/health_parser.py` / `log_analysis/health_plots.py` — drive motor health stream (per-motor temperature, current, power, efficiency, over-temp) and the coupled-partner comparison that finds a bad motor
+- `log_analysis/checks.py` — the log invariants themselves (metric call, threshold, verdict, message naming the source location, failing time spans), in a `REGISTRY`. The pytest files are thin wrappers that call `checks.run_check` and assert, and the log viewer's Findings dock runs the same checks, so the two cannot disagree. New invariants go here with a one-line test wrapper; bump `CHECKS_VERSION` when a check, its message or its spans change (it drops the viewer's cached results)
 - `test_path_following.py` — pytest invariants, parametrized over every log file; each assertion message names the responsible source location
+- `make_synthetic_log.py` — inserts the 2026-11-11 lines (BUILD, COMPSTATE, DRIVECTL, TRACKWHEEL `imu=`) into a real older log, consistent with its own data; `test_drivectl.py` tests the parser, checks and format strings on it (`tests/cpp/test_controller_terms.cpp` is the firmware side)
 - `run_analysis.py` — per-run / per-file text report
 - `visualize.py` — CLI for all plots and animations
+
+The interactive log viewer (`tests/.venv/bin/python -m log_viewer` from the repo root,
+or the "Log Viewer" shortcut on Windows) is built on this package: field overlay,
+plot lanes, metrics, raw log lines and the `checks.py` findings for selected runs,
+on one shared cursor. See [`../log_viewer/README.md`](../log_viewer/README.md).
 
 ## Getting logs off the card
 
@@ -108,6 +115,11 @@ robot is still (`DISTANCE_RESET_STILL_*`), logging `Distance reset (<side>) wait
 robot to be still in the hold` and then `... <n> ms into the hold`. Any other reset is
 tried at once, gated on the error the measured motion would add
 (`DISTANCE_RESET_MAX_MOTION_ERROR`), so a side sensor can reset while driving along a wall.
+If that try is refused only for the IQR or for motion, it logs `Distance reset (<side>) retries
+for up to 250 ms as the readings settle`. The first tick both gates pass then runs one more
+logged reset (`... retried <n> ms after the point`, its own `DISTANCE RESET` block), or it ends
+with `Distance reset (<side>) skipped: readings never settled within 250 ms`
+(`DISTANCE_RESET_RETRY_MS`).
 
 ### Tracking wheel stream
 
@@ -133,6 +145,107 @@ as `ControlTick.tracking_wheel`.
   `suite_cruise_8ft-1.txt`), where the 20 ms sensor data rate made every fresh reading a
   two-tick jump. `tests/test_tracking_wheels.py` checks the parser and metric on
   synthetic logs; `tests/cpp/test_tracking_arc.cpp` checks the arc math.
+
+Firmware from 2026-11-11 appends the raw IMU reading to the same line:
+
+    TRACKWHEEL ... vok=<0|1> lok=<0|1> imu=<deg>
+
+`imu` is the primary IMU's `get_rotation()` that tick, the value the odometry integrates:
+degrees, continuous (not wrapped), **clockwise positive** as PROS reports it, before the
+odometry negates it and multiplies by `Config::IMU_HEADING_SCALE`; `nan` when the read
+failed (the odometry then holds its heading for the tick and warns). The parser keeps
+it in `tracking_wheel["imu"]` and as `ControlTick.imu_rotation`; it is deliberately not in
+`numeric_fields()`, so a failed read is not counted as a NaN reaching the controller.
+The run's `Build config:` line gains `imuScale=` (the flashed `IMU_HEADING_SCALE`).
+`metrics.imu_heading_agreement()` and `test_raw_imu_matches_pose_heading` check that the
+pose heading's change is exactly `-imuScale` times the raw change (within 1e-3 rad, the
+print rounding): the heading comes from the IMU and nothing else.
+
+Firmware from 2026-11-11 also measures the IMU's leftover gyro bias while the robot sits
+still after calibration (`ImuBiasEstimator`, `src/navigation/imu_bias_estimator.cpp`) and
+odometry subtracts it each tick, before the scale:
+
+    IMUBIAS still rate=<deg/s> window=<ms> n=<samples>
+    IMUBIAS run rate=<deg/s> window=<ms> n=<samples> fit=<deg/s> src=<measured|previous|none> why=<ok|short_window|implausible_rate>
+
+Rates are raw IMU deg/s, clockwise positive. `still` lines come once a second while the
+robot has sat still for at least `IMU_BIAS_MIN_WINDOW_MS` (the boot's drift, logged with
+or without a run; the parser keeps them in `Session.imu_bias_still`). Each run start logs
+one `run` line just before `Initial pose` (`Run.imu_bias`): `rate` is what odometry
+subtracts, `fit` what the still stretch measured. A stretch too short to trust (a run
+started right after calibration) gives `src=previous` (this boot's earlier estimate) or
+`src=none` (rate 0, the old behaviour). The heading check above subtracts `rate` × elapsed
+time.
+
+### Controller stream (DRIVECTL)
+
+`Robot::processTrajectory()` logs one line per control tick just before `Voltages:`
+(firmware from 2026-11-11):
+
+    DRIVECTL idx=<n> row=<n> hold=<0|1> ffL=<mu> ffR=<mu> fbL=<mu> fbR=<mu> iL=<mu> iR=<mu> aff=<mu> demL=<mu> demR=<mu> ovr=<0|1>
+
+All terms are in **±127 motor units** (`DrivetrainController::Terms`, printed `%.2f`):
+
+| field | meaning |
+|---|---|
+| `idx` | 0-based index of the trajectory sample being driven to, counting samples only (action rows take no planner time), so `idx * 10 ms` is its time on the plan. A `wait_lift` hold repeats it |
+| `row` | trajectory rows (samples + action rows) read so far: `row - idx` grows by one per action row |
+| `hold` | 1 on a `wait_lift` hold tick (the held sample re-driven at rest) |
+| `ffL` `ffR` | kS/kV/kA feedforward per wheel |
+| `fbL` `fbR` | PID feedback per wheel, P + I + D (`KD` is 0, so `fb - i` is the P term) |
+| `iL` `iR` | the integral share of `fb`, `kI * integral`, as used this tick (the integrator clamps at ±5, so the share at ±5·kI; a saturated wheel's stored integral is rolled back afterwards) |
+| `aff` | turning-scrub feedforward: subtracted from the left wheel, added to the right |
+| `demL` `demR` | the demand before desaturation, `ff + fb - aff` / `ff + fb + aff`; may pass ±127. `Voltages:` is this after desaturation (turn kept first, then forward clamped) and truncation |
+| `ovr` | 1 when `m_min_voltage` replaced the controller's output (never set today) |
+
+The parser fills `ControlTick.sample_index`, `sample_row`, `hold`, `int_left/right`,
+`ang_ff`, `demand_left/right`, `ctl_override`, and the existing `ff_left/right` and
+`fb_left/right` (empty since the old "Left Feedforward:" lines were commented out), so
+the viewer's feedforward / feedback lanes have data again. The new floats are in
+`numeric_fields()` (a NaN there is a real control-pipeline NaN). Old logs leave them
+`None`. Checks, each skipping on logs without the line:
+
+- `test_drivectl_terms_add_up`: `ff + fb -/+ aff` equals `dem` within 0.02 (four
+  values printed to 0.01): the log line and the controller agree.
+- `test_drivectl_demand_matches_voltages`: `metrics.desaturate(dem)` gives `Voltages:`
+  within one count; also reports how often the demand went over the rail.
+- `test_sample_index_steps_one_per_tick`: the index steps by 1 per driving tick and 0
+  per hold tick, never back, and hold ticks fall inside a logged `wait_lift` hold.
+  `metrics.samples_behind_plan()` is the lag (elapsed ticks - index advance).
+
+`tests/test_drivectl.py` runs all of this on a real log with the 2026-11-11 lines
+inserted by `tests/make_synthetic_log.py`, and reads the firmware's format strings out
+of the C++ to check the generator, the parser's comment and a rendered line agree.
+
+### Build stamp and competition state
+
+Firmware from 2026-11-11 logs which binary is running, early in `initialize()` and again
+beside every run's `Build config:` line (`include/utilities/build_stamp.hpp`):
+
+    BUILD epoch=<_PROS_COMPILE_TIMESTAMP_INT> stamp=<_PROS_COMPILE_TIMESTAMP>
+
+`stamp` is the link time (`__DATE__ " " __TIME__` of PROS's link step, e.g.
+`Nov 11 2026 14:03:22`, local time, last on the line because it has spaces); `epoch` is
+the same moment as one number (unix seconds of local wall-clock time). It changes on
+every build, so two logs with one epoch ran the same binary. Parsed onto
+`Session.build_stamp` / `build_epoch` and every `Run`'s.
+
+`main.cpp` logs a line on entry to every competition mode, and flushes the log after the
+`disabled` one:
+
+    COMPSTATE <competition_initialize|disabled|autonomous|opcontrol> status=<bits> connected=<0|1> auton=<0|1> disabled=<0|1> field=<0|1>
+
+`status` is `pros::competition::get_status()` (disabled 1, autonomous 2, connected 4,
+field control 8); the flags decode it. PROS ends autonomous by deleting its task, so a
+run cut by field control cannot log its own end: the `COMPSTATE` line after it does. The
+parser keeps them in `Session.comp_states` and sets each run's `end_reason` /
+`end_t`: `completed` ("Trajectory following completed"), `stopped` (the driver pressed
+X: `[WARNING] Trajectory following stopped: controller X pressed after <n> samples
+(<n> rows)`, which no longer also logs "completed"), the mode of the first `COMPSTATE` after
+the run's last tick (`disabled`, `opcontrol`: cut by the field or switch), or `log_end`
+(no state line before the log ends: power loss, a crash or an unflushed log).
+`parser.end_summary(run)` words it ("ended by disable at 14.8 s"). Logs from older
+firmware give `None` unless the run completed.
 
 ### Spin tests and the traction A/B
 
@@ -232,22 +345,70 @@ geared onto the intake, so both cases turn the same motors and roller:
 
 ```
 ROLLERDBG src=ROLLER state=SEEKING cmd=12000 \
-  | PTO rpm=180,179,181 mv=11800,11750,11820 ma=900,950,880 \
-  | AXLE pos=312.5 dps=455
+  | PTO rpm=180,179,181 mv=11800,11750,11820 ma=900,950,880
 ```
 
 `src` is who drives the motors (`ROLLER` or `INTAKE`), `cmd` the last PTO
-command. `PTO` is what the three motors measure: rpm, applied mV and mA. `AXLE`
-is the roller rotation sensor: travel in deg and its own deg/s reading.
+command. `PTO` is what the three motors measure: rpm, applied mV and mA. Logs
+before 2026-10-19 also end in `| AXLE pos=312.5 dps=455` (the roller rotation
+sensor, since removed for the second optical); the parser accepts both.
+
+Every 100 ms, in every state, `RollerMech::log_optical_state` also logs both
+opticals' raw readings (from 2026-10-21):
+
+```
+ROLLEROPT state=IDLE | A prox=41 hue=8 col=RED lock=0 | B prox=12 hue=62 col=YELLOW lock=1
+```
+
+`prox` (0-255, higher = closer) is what `PROXIMITY_THRESHOLD` compares
+against, so set the threshold between the roller-up-close and nothing-in-front
+readings. `hue` is raw degrees and `col` the band `read_color` maps it to.
+`lock` is 1 while that sensor is locked out after an abort.
+
+Roller cycle events are plain log lines tagged with the optical that owns the
+cycle (`opt=A` on port 2, `opt=B` on port 10): `RollerMech spin`, colour
+changes, `done`, and `RollerMech abort` (error level) when a safety limit trips
+(no colour change for `SEEK_STALL_MS`, `MAX_COLOR_CHANGES` changes, or
+`FIGHT_CYCLES` cycles within `FIGHT_WINDOW_MS`). A lockout clears when the
+roller leaves view or after `LOCKOUT_MAX_MS`, whichever comes first.
 
 `test_roller.py` round-trips the format and, on logs that carry the stream,
 checks that a full-voltage roller cycle actually shows near-full voltage at the
 motors, and that it reaches at least 85% of the intake's steady motor speed.
 Both compare ticks at least 200 ms into a continuous run, so spin-up does not
-count. These checks were added after roller cycles were seen spinning slower
+count. On logs with `ROLLEROPT`, it also checks that no optical stays locked
+out longer than `LOCKOUT_MAX_MS` (boot 0026 locked both out for the rest of
+driver control). These checks were added after roller cycles were seen spinning slower
 than intaking; the cause was the idle intake braking the motors every tick.
 Parsing and the `steady_speeds()` metric live in
 `log_analysis/roller_parser.py`.
+
+### Chainbar stream
+
+`Chainbar::log_debug_state` (`src/hardware/chainbar.cpp`) emits one `CHAINDBG`
+line per 10 ms tick while the bar is `CLAMPING` (a prime closing the claw with
+the bar held) or `MOVING`, plus the tick it settles. Nothing while it holds:
+
+```
+CHAINDBG pose=ALLIANCE_PIN state=MOVING claw=CLOSED \
+  | BAR tgt=120.0 act=84.2 err=35.8 dps=210.4 mv=9000
+```
+
+Angles are bar degrees from the boot pose. A `HOLDING` line whose `|err|` is
+outside `Chainbar::ANGLE_TOLERANCE_DEG` is a move that hit `MOVE_TIMEOUT_MS`
+(the firmware also logs `Chainbar move to X TIMED OUT`).
+
+`test_chainbar.py` round-trips the format and, on logs that carry the stream,
+checks each move: the claw is open for pickups and dormant and closed for prime
+poses, a prime from an open claw holds the bar for `CLAW_CLOSE_MS` before it
+swings, the move settles on target inside the timeout, and no command exceeds
+`MAX_MV`. Thresholds are read from `include/hardware/chainbar.hpp`. Parsing and
+`moves()` live in `log_analysis/chainbar_parser.py`.
+
+Angles trimmed from the driver-control tuning buttons (`CHAINBAR_TUNING` in
+`main.cpp`) log `CHAINTUNE <POSE>_DEG=<deg>`; the last line per pose in a boot
+is the value to copy into `chainbar.hpp` (`grep CHAINTUNE tests/logs/<log>`).
+A claw toggled by hand mid-move will fail `test_claw_matches_pose` for that move.
 
 ### Drive motor health stream
 
