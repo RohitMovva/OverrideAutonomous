@@ -26,7 +26,9 @@ namespace
         SLOT_LIFT_STATE = 1,
         SLOT_RESET_RIGHT = 2, ///< config.yaml right_reset
         SLOT_RESET_LEFT = 3,  ///< config.yaml left_reset
-        SLOT_RESET_FRONT = 4,
+        /// The back sensor. The planner still calls this slot front_reset (the old robot's
+        /// front sensor) until the action slots are reworked for the new robot.
+        SLOT_RESET_BACK = 4,
         SLOT_LIFT_HEIGHT = 5, ///< lift sensor deg above the bottom; see Lift::move_to
         SLOT_INTAKE_LIFT = 6, ///< old robot only (intake solenoid); ignored
         SLOT_ROLLER = 7,      ///< old robot only (roller mech on/off); ignored
@@ -56,7 +58,7 @@ namespace
     /// Robot::m_pendingResets bits
     constexpr uint8_t RESET_PENDING_LEFT = 1 << 0;
     constexpr uint8_t RESET_PENDING_RIGHT = 1 << 1;
-    constexpr uint8_t RESET_PENDING_FRONT = 1 << 2;
+    constexpr uint8_t RESET_PENDING_BACK = 1 << 2;
 
     struct PendingReset
     {
@@ -69,7 +71,7 @@ namespace
     const PendingReset PENDING_RESETS[] = {
         {RESET_PENDING_LEFT, "left", &DistanceResetOdometry::resetLeft, DistanceResetOdometry::Side::Left},
         {RESET_PENDING_RIGHT, "right", &DistanceResetOdometry::resetRight, DistanceResetOdometry::Side::Right},
-        {RESET_PENDING_FRONT, "front", &DistanceResetOdometry::resetFront, DistanceResetOdometry::Side::Front},
+        {RESET_PENDING_BACK, "back", &DistanceResetOdometry::resetBack, DistanceResetOdometry::Side::Back},
     };
     /// in/s. A hold only starts if the sample before the point is slower than this: the
     /// planner stops at every wait_lift node (worst export ~1 in/s from 10 ms sampling),
@@ -574,7 +576,7 @@ void Robot::processAction(const ActionPoint &ap)
     {
         resetOdometry(PENDING_RESETS[1]);
     }
-    if (slot(SLOT_RESET_FRONT) != 0.0)
+    if (slot(SLOT_RESET_BACK) != 0.0)
     {
         resetOdometry(PENDING_RESETS[2]);
     }

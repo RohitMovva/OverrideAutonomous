@@ -135,8 +135,8 @@ pros::Distance claw_tower_sensor(6);
 //   ALONG  = along the beam, positive toward the wall (face outside the centre)
 //   ACROSS = across the beam, positive to the beam's RIGHT when looking along it
 // Gates and wall position live in config.hpp (DISTANCE_RESET_*).
-// PLACEHOLDER offsets: not measured on the new robot yet. There is no front sensor; the
-// back one replaces it, and the reset actions are rewired to it in a later commit.
+// PLACEHOLDER offsets: not measured on the new robot yet. There is no front sensor: the
+// back one takes its action slot (index 4, still named front_reset in the planner).
 constexpr int BACK_DISTANCE_PORT = 2;
 constexpr double BACK_DISTANCE_ALONG = 6.0;
 constexpr double BACK_DISTANCE_ACROSS = 0.0;
