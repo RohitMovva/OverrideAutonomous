@@ -22,25 +22,20 @@ namespace
     /// have to agree on this; the shared spec is VexAutonomousPlanner/docs/action-slots.md.
     enum ActionSlot : std::size_t
     {
-        SLOT_INTAKE = 0,
-        SLOT_LIFT_STATE = 1,
+        SLOT_INTAKE = 0,      ///< 0 stop, 1 intake, 2 outtake (Intake::set_state)
+        SLOT_LIFT_STATE = 1,  ///< see LIFT_ACTION_*
         SLOT_RESET_RIGHT = 2, ///< config.yaml right_reset
         SLOT_RESET_LEFT = 3,  ///< config.yaml left_reset
-        /// The back sensor. The planner still calls this slot front_reset (the old robot's
-        /// front sensor) until the action slots are reworked for the new robot.
-        SLOT_RESET_BACK = 4,
+        SLOT_RESET_BACK = 4,  ///< config.yaml back_reset
         SLOT_LIFT_HEIGHT = 5, ///< lift sensor deg above the bottom; see Lift::move_to
-        SLOT_INTAKE_LIFT = 6, ///< old robot only (intake solenoid); ignored
-        SLOT_ROLLER = 7,      ///< old robot only (roller mech on/off); ignored
+        SLOT_ROLLER = 6,      ///< see ROLLER_*
+        SLOT_FLIPPER = 7,     ///< see FLIPPER_*
         SLOT_WAIT_LIFT = 8,   ///< hold until the lift is done; see LIFT_WAIT_*
-        SLOT_CHAINBAR = 9,    ///< old robot only (chainbar pose); ignored
-        SLOT_STICKS = 10,     ///< old robot only (sticks piston); ignored
     };
 
     /// lift_state codes. 0 is no command, and the height slot carries a move instead.
-    /// Same numbers as the old robot where the meaning carried over, so the planner's
-    /// action_spec.py needs no change yet. The old 4/5/6/8/9 (matchload variants, push
-    /// down) have no counterpart and are logged and ignored.
+    /// The numbers are the old robot's where the meaning carried over; 4/5/6/8/9 are
+    /// unused.
     constexpr double LIFT_ACTION_HOME = -1.0;      ///< back to the bottom (Lift::return_home)
     /// Score macro (Claw::score); with a lift_height, release at that angle (Claw::score_at)
     constexpr double LIFT_ACTION_SCORE = 1.0;
@@ -48,6 +43,11 @@ namespace
     constexpr double LIFT_ACTION_MATCHLOAD = 2.0;
     constexpr double LIFT_ACTION_GRAB = 3.0;       ///< close the claw (Claw::close)
     constexpr double LIFT_ACTION_OPEN_CLAW = 7.0;  ///< open the claw (Claw::open)
+
+    /// roller code. 0 is no command.
+    constexpr double ROLLER_HALF_TURN = 1.0; ///< turn RollerMech::TURN_DEG (RollerMech::half_turn)
+    /// flipper code. 0 is no command.
+    constexpr double FLIPPER_FIRE = 1.0;     ///< fire the flipper piston (Flipper::fire)
 
     /// wait_lift code. 0 is no wait.
     constexpr double LIFT_WAIT_ON = 1.0;
@@ -127,7 +127,7 @@ namespace
 }
 
 Robot::Robot()
-    : m_leftDrivetrain(nullptr), m_rightDrivetrain(nullptr), m_inertial(nullptr), m_driveController(nullptr), m_ramseteController(nullptr), m_localization(nullptr), m_isFollowingTrajectory(false), m_intake(nullptr), m_lift(nullptr), m_claw(nullptr)
+    : m_leftDrivetrain(nullptr), m_rightDrivetrain(nullptr), m_inertial(nullptr), m_driveController(nullptr), m_ramseteController(nullptr), m_localization(nullptr), m_isFollowingTrajectory(false), m_intake(nullptr), m_lift(nullptr), m_claw(nullptr), m_roller(nullptr), m_flipper(nullptr)
 {
     // Default constructor initializes all pointers to null
     // Robot will not be functional until proper initialization
@@ -142,8 +142,10 @@ Robot::Robot(pros::MotorGroup *leftDrivetrain,
              std::unique_ptr<ILocalization> localization,
              Intake *intake,
              Lift *lift,
-             Claw *claw)
-    : m_leftDrivetrain(leftDrivetrain), m_rightDrivetrain(rightDrivetrain), m_controller(controller), m_inertial(inertial), m_driveController(driveController), m_ramseteController(ramseteController), m_localization(std::move(localization)), m_isFollowingTrajectory(false),m_intake(intake), m_lift(lift), m_claw(claw)
+             Claw *claw,
+             RollerMech *roller,
+             Flipper *flipper)
+    : m_leftDrivetrain(leftDrivetrain), m_rightDrivetrain(rightDrivetrain), m_controller(controller), m_inertial(inertial), m_driveController(driveController), m_ramseteController(ramseteController), m_localization(std::move(localization)), m_isFollowingTrajectory(false),m_intake(intake), m_lift(lift), m_claw(claw), m_roller(roller), m_flipper(flipper)
 {
     // Validate all pointer parameters
     if (!leftDrivetrain)
@@ -427,26 +429,30 @@ void Robot::processAction(const ActionPoint &ap)
 
     m_intake->set_state(static_cast<int>(slot(SLOT_INTAKE)));
 
-    // Slots for mechanisms the old robot had and this one does not. A route exported for
-    // the old robot still carries them; say so rather than silently dropping the command.
-    const struct
+    const double roller = slot(SLOT_ROLLER);
+    if (is(roller, ROLLER_HALF_TURN))
     {
-        std::size_t index;
-        const char *name;
-    } retired[] = {
-        {SLOT_INTAKE_LIFT, "intake_lift"},
-        {SLOT_ROLLER, "roller"},
-        {SLOT_CHAINBAR, "chainbar"},
-        {SLOT_STICKS, "sticks"},
-    };
-    for (const auto &r : retired)
+        if (m_roller)
+            m_roller->half_turn();
+        else
+            Logger::getInstance()->logError("roller action ignored: no roller mech attached");
+    }
+    else if (roller != 0.0)
     {
-        const double value = slot(r.index);
-        if (value != 0.0)
-        {
-            Logger::getInstance()->logError("%s action %f ignored: no such mechanism on this robot",
-                                            r.name, value);
-        }
+        Logger::getInstance()->logError("roller action %f not implemented", roller);
+    }
+
+    const double flipper = slot(SLOT_FLIPPER);
+    if (is(flipper, FLIPPER_FIRE))
+    {
+        if (m_flipper)
+            m_flipper->fire();
+        else
+            Logger::getInstance()->logError("flipper action ignored: no flipper attached");
+    }
+    else if (flipper != 0.0)
+    {
+        Logger::getInstance()->logError("flipper action %f not implemented", flipper);
     }
 
     const double lift_state = slot(SLOT_LIFT_STATE);
@@ -792,6 +798,10 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
         if (m_intake)
         {
             m_intake->update();
+        }
+        if (m_flipper)
+        {
+            m_flipper->update();
         }
         // The claw before the lift: its score macro commands the lift for this tick
         if (m_claw)

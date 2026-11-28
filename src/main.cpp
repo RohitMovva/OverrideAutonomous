@@ -136,7 +136,7 @@ pros::Distance claw_tower_sensor(6);
 //   ACROSS = across the beam, positive to the beam's RIGHT when looking along it
 // Gates and wall position live in config.hpp (DISTANCE_RESET_*).
 // PLACEHOLDER offsets: not measured on the new robot yet. There is no front sensor: the
-// back one takes its action slot (index 4, still named front_reset in the planner).
+// back one has its own action slot (back_reset).
 constexpr int BACK_DISTANCE_PORT = 2;
 constexpr double BACK_DISTANCE_ALONG = 6.0;
 constexpr double BACK_DISTANCE_ACROSS = 0.0;
@@ -361,7 +361,7 @@ void initialize()
         Config::KS_ANGULAR, Config::KV_ANGULAR,
         Config::KA_DECEL);
 
-    robot = new Robot(&left_mg, &right_mg, &imu_sensor, &master, drive_controller, ramsete_controller, std::move(localization), &intake, &lift, &claw);
+    robot = new Robot(&left_mg, &right_mg, &imu_sensor, &master, drive_controller, ramsete_controller, std::move(localization), &intake, &lift, &claw, &roller_mech, &flipper);
     robot->setImuBiasEstimator(&imu_bias);
     logger->log("init: robot created, usedHeap=%d", mallinfo().uordblks);
     logger->flush();

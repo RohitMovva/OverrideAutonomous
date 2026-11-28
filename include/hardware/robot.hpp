@@ -15,6 +15,8 @@
 #include "hardware/intake.hpp"
 #include "hardware/lift.hpp"
 #include "hardware/claw.hpp"
+#include "hardware/roller_mech.hpp"
+#include "hardware/flipper.hpp"
 
 #include "controllers/ramsete_controller.hpp"
 #include "controllers/drivetrain_controller.hpp"
@@ -81,6 +83,8 @@ private:
     Intake *m_intake;         ///< Intake (and, for now, the roller motor with it)
     Lift *m_lift;             ///< Six-bar / four-bar lift on its own motor
     Claw *m_claw;             ///< Claw on the lift (piston, rollers, clamp + tower sensors); may be null
+    RollerMech *m_roller;     ///< Field roller spinner (route `roller` slot); may be null
+    Flipper *m_flipper;       ///< Flipper piston (route `flipper` slot), ticked to retract; may be null
 
     /**
      * @brief Process a trajectory point from the trajectory
@@ -130,6 +134,8 @@ public:
      *             trajectory following, so the lift is live in autonomous.
      * @param claw Pointer to the claw, or null for none. Ticked before the lift (its
      *             score macro commands the lift); routes drive it with lift_state codes.
+     * @param roller Pointer to the roller mech, or null for none (route `roller` slot)
+     * @param flipper Pointer to the flipper, or null for none (route `flipper` slot)
      *
      * @pre All pointer parameters must be valid and properly initialized
      * @post Robot is fully initialized and ready for autonomous operation
@@ -145,7 +151,9 @@ public:
           std::unique_ptr<ILocalization> localization,
           Intake *intake,
           Lift *lift,
-          Claw *claw = nullptr);
+          Claw *claw = nullptr,
+          RollerMech *roller = nullptr,
+          Flipper *flipper = nullptr);
 
     /**
      * @brief Destructor for Robot class
