@@ -26,3 +26,8 @@ tests/*_split/
 
 # Log viewer caches (index, parsed runs, tinted field, viewer.log)
 log_viewer/.cache/
+
+# Overhead camera: generated printables and mount STLs (regenerate from camera/)
+camera/printables/
+camera/mount/*.stl
+camera/mount/tag_plates/

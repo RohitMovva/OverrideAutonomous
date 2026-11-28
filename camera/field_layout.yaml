@@ -1,0 +1,58 @@
+# Overhead-camera ground truth: what is printed and where it goes.
+#
+# Field frame = the planner's route frame: inches, origin at the field centre,
+# +x right, +y DOWN in the planner canvas (see VexAutonomousPlanner/docs/route-format.md).
+# Tiles are 23.6875 in (measured 2026-10-09: four tiles = 94.75 in; the planner's
+# utilities/field_scale.py uses the same), so seams cross at multiples of 23.6875.
+#
+# `size_in` is the side of the BLACK square of a tag (what OpenCV calls the marker
+# length). After printing, measure the black square with calipers and put the measured
+# value in `measured_size_in`; the tracker uses it when set.
+#
+# Regenerate the PDFs with:  tests/.venv/bin/python camera/printables.py
+
+tag_family: tag36h11
+
+robot_tags:
+  size_in: 5.0
+  measured_size_in: null
+  # Measure after mounting:
+  #   offset_in  tag centre from the robot's tracking centre, robot frame [forward, left], in
+  #   height_in  tag face above the field tiles, in (to 1/8 in: 1 in of error is ~1.2 in of
+  #              position at the image edge)
+  #   yaw_deg    0 when the tag's printed top faces the robot's front; otherwise the angle
+  #              from the tag's top to the robot's front, counter-clockwise seen from above
+  tags:
+    - {id: 0, where: front, offset_in: null, height_in: null, yaw_deg: 0}
+    - {id: 1, where: back,  offset_in: null, height_in: null, yaw_deg: 0}
+
+floor_tags:
+  size_in: 5.0
+  measured_size_in: null
+  # Removable: each tag is glued to a rigid board, laid down only for a ~5 s survey
+  # recording at the start of a session (track.py --survey), then picked up; runs reuse
+  # that camera pose (--pose-from). Redo the survey only if the camera is bumped.
+  # The four mid-edge seam crossings (one tile in from the middle of each wall) are
+  # the only crossings clear of goals and game pieces in BOTH the Match and Skills
+  # layouts (checked on the planner's field renders, 2026-11-25).
+  # height_in: tag face above the tiles = the board thickness (per tag to override).
+  height_in: 0.0
+  tags:
+    - {id: 10, where: top wall,    x_in:  0.0,    y_in: -47.375}
+    - {id: 11, where: right wall,  x_in:  47.375, y_in:  0.0}
+    - {id: 12, where: bottom wall, x_in:  0.0,    y_in:  47.375}
+    - {id: 13, where: left wall,   x_in: -47.375, y_in:  0.0}
+
+# Lens calibration boards (ChArUco, OpenCV DICT_5X5_250: a different family from the
+# AprilTags, so the two never confuse each other).
+charuco_boards:
+  letter:
+    squares: [7, 8]        # columns x rows
+    square_in: 1.0
+    marker_in: 0.7
+    page_in: [8.5, 11]
+  poster:                  # 20 x 14 in board on an 18 x 24 in copy-shop print
+    squares: [10, 7]
+    square_in: 2.0
+    marker_in: 1.4
+    page_in: [24, 18]
