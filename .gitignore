@@ -23,3 +23,6 @@ __pycache__/
 
 logs/
 tests/*_split/
+
+# Log viewer caches (index, parsed runs, tinted field, viewer.log)
+log_viewer/.cache/
