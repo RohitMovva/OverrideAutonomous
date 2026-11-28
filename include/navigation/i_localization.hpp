@@ -83,6 +83,13 @@ public:
      * unaffected.
      */
     virtual void setDriveVoltages(double leftVoltage, double rightVoltage) {}
+
+    /**
+     * @brief Set the IMU gyro bias to subtract, raw IMU deg/s (CW+ as PROS reports
+     * get_rotation(), before IMU_HEADING_SCALE). Measured by ImuBiasEstimator. Kept
+     * across reset(). Defaults to a no-op for localizers without an IMU.
+     */
+    virtual void setImuBiasRate(double degPerSec) {}
     
     // Implementation identification
     virtual LocalizationType getType() const = 0;

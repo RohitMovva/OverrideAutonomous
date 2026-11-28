@@ -157,6 +157,10 @@ Logger *logger = Logger::getInstance();
 pros::Rotation vertical_encoder(6); ///< 2 in forward/back wheel, on the tracking centre line
 pros::Rotation lateral_encoder(-5);  ///< 2.75 in sideways wheel, ~3 in in front of the tracking centre
 
+/// Measures the IMU's leftover gyro bias whenever the robot sits still, for odometry to
+/// subtract (IMUBIAS lines in the log). See navigation/imu_bias_estimator.hpp.
+ImuBiasEstimator imu_bias(imu_sensor, left_mg, right_mg, vertical_encoder, lateral_encoder);
+
 std::string program_type = "autonomous";
 
 // Routes
@@ -217,6 +221,8 @@ void initialize()
     lateral_encoder.set_data_rate(5);
 
     imu_sensor.reset();
+    // Starts sampling on its own once calibration ends
+    imu_bias.start();
     logger->log("init: imu.reset issued, usedHeap=%d", mallinfo().uordblks);
     logger->flush();
 
@@ -253,6 +259,7 @@ void initialize()
         Config::KA_DECEL);
 
     robot = new Robot(&left_mg, &right_mg, &imu_sensor, &master, drive_controller, ramsete_controller, std::move(localization), &intake, &lift, &roller_mech);
+    robot->setImuBiasEstimator(&imu_bias);
     logger->log("init: robot created, usedHeap=%d", mallinfo().uordblks);
     logger->flush();
 
@@ -281,6 +288,8 @@ void disabled() {
     lift.stop();
     intake.set_state(0);
     intake.lower_lift();
+    // The run is over (its task was deleted): measure the bias again while the robot sits
+    imu_bias.resume();
     // Back to the route picker between runs (opcontrol hides it).
     route_selector.show();
 }
@@ -334,6 +343,7 @@ void autonomous()
         } else {
             robot->followTrajectories(trajectories);
         }
+        imu_bias.resume();
     }
     left_mg.set_brake_mode_all(MOTOR_BRAKE_BRAKE);
     right_mg.set_brake_mode_all(MOTOR_BRAKE_BRAKE);

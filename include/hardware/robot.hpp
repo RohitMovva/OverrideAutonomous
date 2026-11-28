@@ -25,6 +25,7 @@
 #include "navigation/odometry.hpp"
 #include "navigation/mcl.hpp"
 #include "navigation/trajectory.hpp"
+#include "navigation/imu_bias_estimator.hpp"
 
 #include "utilities/logger.hpp"
 
@@ -48,6 +49,7 @@ private:
     RamseteController *m_ramseteController;        ///< Ramsete controller for trajectory following
     std::unique_ptr<ILocalization> m_localization; ///< Localization manager for managing localization systems
     bool m_isFollowingTrajectory;                  ///< Flag indicating if trajectory following is active
+    ImuBiasEstimator *m_imuBias = nullptr;         ///< Gyro bias source at each run start; optional
     int m_min_voltage = 0;                          ///< Voltage to keep bot from sliding back from little will
 
     bool m_feedbackEnabled;
@@ -158,6 +160,10 @@ public:
      *          and field boundaries before execution
      */
     bool followTrajectory(Trajectory &trajectory, std::optional<Pose> start_pose = std::nullopt);
+
+    /// Where followTrajectory() gets the IMU gyro bias for odometry when a run starts
+    /// (after the calibration wait). Without one, odometry uses no bias correction.
+    void setImuBiasEstimator(ImuBiasEstimator *estimator) { m_imuBias = estimator; }
 
     bool followTrajectories(std::vector<Trajectory> &trajectories);
 

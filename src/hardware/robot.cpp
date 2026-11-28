@@ -650,6 +650,13 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
         Logger::getInstance()->log("Waited %u ms for IMU calibration", imu_waited_ms);
     }
 
+    // Gyro bias from the still time before this run (ImuBiasEstimator logs IMUBIAS run).
+    // Falls back to this boot's earlier estimate, else zero, when there was no still time.
+    if (m_imuBias)
+    {
+        m_localization->setImuBiasRate(m_imuBias->takeForRun().rateDegPerSec);
+    }
+
     uint32_t loop_start_time = pros::millis();
 
     m_localization->reset();

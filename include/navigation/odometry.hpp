@@ -25,6 +25,7 @@
  * Tracks robot position using advanced filtering techniques including Kalman filtering
  * and sensor fusion. Handles sensor validation, noise reduction, and uncertainty estimates.
  */
+
 class Odometry : public ILocalization
 {
 private:
@@ -74,6 +75,7 @@ private:
     double verticalChangeTime;         ///< When the vertical wheel's reading last changed, seconds
     double lateralChangeTime;          ///< When the lateral wheel's reading last changed, seconds
     double prevImuRotation;            ///< Absolute IMU rotation, degrees (continuous, unwrapped)
+    double imuBiasRate = 0.0;          ///< Gyro bias subtracted each tick, raw IMU deg/s; survives reset()
     bool hasPrevSensorReadings;        ///< False until the first post-reset baseline is captured
     double prevTime;
 
@@ -160,6 +162,7 @@ public:
     Velocity getLeftVelocity() const override;
     Velocity getRightVelocity() const override;
     void setDriveVoltages(double leftVoltage, double rightVoltage) override;
+    void setImuBiasRate(double degPerSec) override { imuBiasRate = degPerSec; }
 
     LocalizationType getType() const override { return LocalizationType::ODOMETRY; }
     std::string getTypeName() const override { return "Odometry"; }

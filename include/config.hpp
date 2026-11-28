@@ -142,15 +142,42 @@ namespace Config
     constexpr bool VELOCITY_FILTER = true; ///< Enable velocity filter
     constexpr bool HEADING_FILTER = false; ///< Enable heading filter
 
-    /// IMU gyro scale correction. Measured from spinning the robot 10 turns counterclockwise in place 
-    /// the IMU reported 3568.83 (9*360 + 328.83) so this term counteracts that
-    constexpr double IMU_HEADING_SCALE = 3600.0 / 3573; ///< ~1.00873
+    /// IMU gyro scale correction. The scale belongs to the physical IMU, not the robot.
+    /// 2026-11-11: the old port-20 IMU was replaced by the one tested on port 10 as a
+    /// secondary. That unit read 329 deg after 10 CW turns in place (3569 of 3600, a 0.86%
+    /// under-read), measured before both IMUs were factory reset and in one direction only.
+    /// PROVISIONAL: re-measure with 10 turns each way and replace this.
+    /// (Old unit, 2026-11-10: CW 3580.3 / CCW 3579.2 avg -> 3600/3579.8.)
+    constexpr double IMU_HEADING_SCALE = 3600.0 / 3593.0; ///< ~1.00869, provisional
 
     /// Longest Robot::followTrajectory waits for the IMU to finish calibrating before it
     /// starts. Calibration takes ~2 s from imu.reset() in initialize(); runs started sooner
     /// (boots 655, 762, 768, 817) drove blind on a frozen pose. If it times out, the
     /// follower still holds the drive until odometry has a valid baseline.
     constexpr uint32_t IMU_CALIBRATION_TIMEOUT_MS = 3000;
+
+    /// ImuBiasEstimator: residual gyro bias measured while the robot sits still after
+    /// calibration and subtracted from odometry's heading (boots 0016/0032 drifted
+    /// 0.09-0.15 deg/s). A still stretch shorter than IMU_BIAS_MIN_WINDOW_MS at the run
+    /// start is not used: the run falls back to this boot's previous estimate, else none.
+    /// 2 s, not the 0.5 s the noise alone allows: boot 0034's first 1 s still window read
+    /// -0.087 deg/s and settled to ~0 over 5 s. Applied for a 60 s run, that early value
+    /// would have added ~5 deg of heading error.
+    constexpr uint32_t IMU_BIAS_MIN_WINDOW_MS = 2000;
+    /// Samples in the first this-many ms after calibration ends are not used (the IMU, or
+    /// hands letting go of the lift, still settling; see IMU_BIAS_MIN_WINDOW_MS)
+    constexpr uint32_t IMU_BIAS_SETTLE_MS = 1000;
+    /// Larger fitted rates mean the robot was being turned slowly, not bias; not used.
+    /// A healthy calibration leaves well under 0.3 deg/s (worst seen: 0.28, boot 0016).
+    constexpr double IMU_BIAS_MAX_RATE = 0.5;
+    /// Drive motor speed (rpm, any motor) above which the robot counts as moving
+    constexpr double IMU_BIAS_STILL_RPM = 1.0;
+    /// Tracking wheel travel since the stretch began (centidegrees of the wheel; 100 =
+    /// 1 deg, ~0.017 in) above which the robot counts as moving
+    constexpr int32_t IMU_BIAS_STILL_WHEEL_CDEG = 100;
+    /// One-tick IMU change (deg per 10 ms) above which the robot counts as turned or
+    /// bumped; 0.05 deg/tick = 5 deg/s, ~20x the largest bias seen
+    constexpr double IMU_BIAS_STILL_JUMP_DEG = 0.05;
 
     /// Encoder-correction gain for the wheel-velocity observer (VelocityObserver).
     /// Basically a GH filter that uses the feedforward model we use for velo control.

@@ -79,8 +79,10 @@ void Odometry::update()
     double deltaTheta = 0.0;
     if (std::isfinite(imuRotation))
     {
-        // We use CCW+ so we have to negate IMU readings
-        deltaTheta = Angles::degreesToRadians(-(imuRotation - prevImuRotation) * Config::IMU_HEADING_SCALE);
+        // We use CCW+ so we have to negate IMU readings. The gyro bias (ImuBiasEstimator)
+        // comes off the raw delta, in the IMU's own units, before the scale correction.
+        const double rawDelta = (imuRotation - prevImuRotation) - imuBiasRate * deltaTime;
+        deltaTheta = Angles::degreesToRadians(-rawDelta * Config::IMU_HEADING_SCALE);
         prevImuRotation = imuRotation;
     }
     else
