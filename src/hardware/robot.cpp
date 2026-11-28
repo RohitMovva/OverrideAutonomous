@@ -36,10 +36,16 @@ namespace
     };
 
     /// lift_state codes. 0 is no command, and the height slot carries a move instead.
-    /// The old robot's other codes (score 1, matchload 2/4/5/6, grab 3, open claw 7,
-    /// push down 8/9) belonged to its cascade and claw; they are logged and ignored until
-    /// the new claw and its action slots are in.
-    constexpr double LIFT_ACTION_HOME = -1.0; ///< back to the bottom (Lift::return_home)
+    /// Same numbers as the old robot where the meaning carried over, so the planner's
+    /// action_spec.py needs no change yet. The old 4/5/6/8/9 (matchload variants, push
+    /// down) have no counterpart and are logged and ignored.
+    constexpr double LIFT_ACTION_HOME = -1.0;      ///< back to the bottom (Lift::return_home)
+    /// Score macro (Claw::score); with a lift_height, release at that angle (Claw::score_at)
+    constexpr double LIFT_ACTION_SCORE = 1.0;
+    /// Lift to the bottom, claw open, auto-clamp armed (Claw::ready_for_piece)
+    constexpr double LIFT_ACTION_MATCHLOAD = 2.0;
+    constexpr double LIFT_ACTION_GRAB = 3.0;       ///< close the claw (Claw::close)
+    constexpr double LIFT_ACTION_OPEN_CLAW = 7.0;  ///< open the claw (Claw::open)
 
     /// wait_lift code. 0 is no wait.
     constexpr double LIFT_WAIT_ON = 1.0;
@@ -119,7 +125,7 @@ namespace
 }
 
 Robot::Robot()
-    : m_leftDrivetrain(nullptr), m_rightDrivetrain(nullptr), m_inertial(nullptr), m_driveController(nullptr), m_ramseteController(nullptr), m_localization(nullptr), m_isFollowingTrajectory(false), m_intake(nullptr), m_lift(nullptr)
+    : m_leftDrivetrain(nullptr), m_rightDrivetrain(nullptr), m_inertial(nullptr), m_driveController(nullptr), m_ramseteController(nullptr), m_localization(nullptr), m_isFollowingTrajectory(false), m_intake(nullptr), m_lift(nullptr), m_claw(nullptr)
 {
     // Default constructor initializes all pointers to null
     // Robot will not be functional until proper initialization
@@ -133,8 +139,9 @@ Robot::Robot(pros::MotorGroup *leftDrivetrain,
              RamseteController *ramseteController,
              std::unique_ptr<ILocalization> localization,
              Intake *intake,
-             Lift *lift)
-    : m_leftDrivetrain(leftDrivetrain), m_rightDrivetrain(rightDrivetrain), m_controller(controller), m_inertial(inertial), m_driveController(driveController), m_ramseteController(ramseteController), m_localization(std::move(localization)), m_isFollowingTrajectory(false),m_intake(intake), m_lift(lift)
+             Lift *lift,
+             Claw *claw)
+    : m_leftDrivetrain(leftDrivetrain), m_rightDrivetrain(rightDrivetrain), m_controller(controller), m_inertial(inertial), m_driveController(driveController), m_ramseteController(ramseteController), m_localization(std::move(localization)), m_isFollowingTrajectory(false),m_intake(intake), m_lift(lift), m_claw(claw)
 {
     // Validate all pointer parameters
     if (!leftDrivetrain)
@@ -430,18 +437,49 @@ void Robot::processAction(const ActionPoint &ap)
     const double lift_height = slot(SLOT_LIFT_HEIGHT);
     if (lift_state != 0.0)
     {
-        if (lift_height != 0.0)
+        // A score may carry a height: release there without the tower sensor. Any other
+        // lift_state owns the point and the height is dropped.
+        const bool score_at_height = is(lift_state, LIFT_ACTION_SCORE) && lift_height != 0.0;
+        if (lift_height != 0.0 && !score_at_height)
         {
             Logger::getInstance()->logError("lift_height %.1f ignored: lift_state %.1f owns the point",
                                             lift_height, lift_state);
         }
+        const bool claw_code = is(lift_state, LIFT_ACTION_SCORE) || is(lift_state, LIFT_ACTION_MATCHLOAD) ||
+                               is(lift_state, LIFT_ACTION_GRAB) || is(lift_state, LIFT_ACTION_OPEN_CLAW);
         if (is(lift_state, LIFT_ACTION_HOME))
         {
+            if (m_claw)
+                m_claw->cancel();
             m_lift->return_home();
+        }
+        else if (claw_code && !m_claw)
+        {
+            Logger::getInstance()->logError("Lift action %f ignored: no claw attached", lift_state);
+        }
+        else if (score_at_height)
+        {
+            m_claw->score_at(lift_height);
+        }
+        else if (is(lift_state, LIFT_ACTION_SCORE))
+        {
+            m_claw->score();
+        }
+        else if (is(lift_state, LIFT_ACTION_MATCHLOAD))
+        {
+            m_claw->ready_for_piece();
+        }
+        else if (is(lift_state, LIFT_ACTION_GRAB))
+        {
+            m_claw->close();
+        }
+        else if (is(lift_state, LIFT_ACTION_OPEN_CLAW))
+        {
+            m_claw->open();
         }
         else
         {
-            Logger::getInstance()->logError("Lift action %f not supported on this robot yet", lift_state);
+            Logger::getInstance()->logError("Lift action %f not supported on this robot", lift_state);
         }
     }
     else if (lift_height != 0.0)
@@ -739,6 +777,11 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
         {
             m_intake->update();
         }
+        // The claw before the lift: its score macro commands the lift for this tick
+        if (m_claw)
+        {
+            m_claw->update();
+        }
         if (m_lift)
         {
             m_lift->update();
@@ -880,6 +923,10 @@ bool Robot::liftSettled() const
 
 bool Robot::liftWaitDone() const
 {
+    if (m_claw && m_claw->in_score())
+    {
+        return m_claw->score_released();
+    }
     return !m_lift || m_lift->is_settled();
 }
 
@@ -900,6 +947,10 @@ bool Robot::waitForLift(uint32_t timeout_ms)
     // across the wait; the drivetrain is deliberately left alone.
     while (true)
     {
+        if (m_claw)
+        {
+            m_claw->update();
+        }
         m_lift->update();
         if (m_localization)
         {

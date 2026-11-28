@@ -56,12 +56,17 @@ double Lift::target() const
 
 void Lift::move_up()
 {
-    manual_dir_ = 1;
+    manual_mv_ = MANUAL_MV;
 }
 
 void Lift::move_down()
 {
-    manual_dir_ = -1;
+    manual_mv_ = -MANUAL_MV;
+}
+
+void Lift::drive(int millivolts)
+{
+    manual_mv_ = std::clamp(millivolts, -MANUAL_MV, MANUAL_MV);
 }
 
 void Lift::move_to(double angle_deg)
@@ -105,13 +110,15 @@ void Lift::enter_hold(double angle_deg, const char *why)
     Logger::getInstance()->log("Lift %s at %.1f deg (%s)", state_name(state_), hold_target_deg_, why);
 }
 
-int Lift::manual_mv(int dir, double pos) const
+int Lift::manual_mv(int requested_mv, double pos) const
 {
+    const int dir = requested_mv > 0 ? 1 : -1;
     const double room = dir > 0 ? MAX_ANGLE_DEG - pos : pos - MIN_ANGLE_DEG;
     if (room <= 0.0)
         return 0;
     const double scale = std::min(1.0, room / SOFT_LIMIT_ZONE_DEG);
-    const int mv = std::max(SOFT_LIMIT_MIN_MV, static_cast<int>(MANUAL_MV * scale));
+    const int magnitude = std::abs(requested_mv);
+    const int mv = std::max(std::min(SOFT_LIMIT_MIN_MV, magnitude), static_cast<int>(magnitude * scale));
     return dir * mv;
 }
 
@@ -155,8 +162,9 @@ void Lift::update()
     const uint32_t now = pros::millis();
     const double pos = get_position();
     const double vel = get_velocity();
-    const int dir = manual_dir_;
-    manual_dir_ = 0;
+    const int requested = manual_mv_;
+    manual_mv_ = 0;
+    const int dir = requested > 0 ? 1 : requested < 0 ? -1 : 0;
 
     // A button held this tick takes over from anything else
     if (dir != 0)
@@ -177,7 +185,7 @@ void Lift::update()
     switch (state_)
     {
     case State::MANUAL:
-        desired = manual_mv(dir, pos);
+        desired = manual_mv(requested, pos);
         if (desired == 0)
         {
             // Pressed against a limit: hold there rather than going slack

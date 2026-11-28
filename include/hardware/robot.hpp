@@ -14,6 +14,7 @@
 
 #include "hardware/intake.hpp"
 #include "hardware/lift.hpp"
+#include "hardware/claw.hpp"
 
 #include "controllers/ramsete_controller.hpp"
 #include "controllers/drivetrain_controller.hpp"
@@ -79,6 +80,7 @@ private:
 
     Intake *m_intake;         ///< Intake (and, for now, the roller motor with it)
     Lift *m_lift;             ///< Six-bar / four-bar lift on its own motor
+    Claw *m_claw;             ///< Claw on the lift (piston, rollers, clamp + tower sensors); may be null
 
     /**
      * @brief Process a trajectory point from the trajectory
@@ -126,6 +128,8 @@ public:
      * @param intake Pointer to the intake subsystem
      * @param lift Pointer to the lift subsystem. Robot ticks its update() during
      *             trajectory following, so the lift is live in autonomous.
+     * @param claw Pointer to the claw, or null for none. Ticked before the lift (its
+     *             score macro commands the lift); routes drive it with lift_state codes.
      *
      * @pre All pointer parameters must be valid and properly initialized
      * @post Robot is fully initialized and ready for autonomous operation
@@ -140,7 +144,8 @@ public:
           RamseteController *ramseteController,
           std::unique_ptr<ILocalization> localization,
           Intake *intake,
-          Lift *lift);
+          Lift *lift,
+          Claw *claw = nullptr);
 
     /**
      * @brief Destructor for Robot class
@@ -276,7 +281,8 @@ public:
     /// True when the lift is on its target and nothing is in flight.
     bool liftSettled() const;
 
-    /// True when a wait_lift hold is over: once the lift settles.
+    /// True when a wait_lift hold is over: a score once the claw has let go
+    /// (Claw::score_released), anything else once the lift settles.
     bool liftWaitDone() const;
 
     /**

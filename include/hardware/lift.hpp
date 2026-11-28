@@ -109,6 +109,10 @@ public:
     void move_up();
     /// Driver: call every tick L2 is held
     void move_down();
+    /// Call every tick to drive at @p millivolts (positive = up) like a held button:
+    /// slewed, tapered at the limits, and held where it stops once the calls end.
+    /// The claw's score macro lowers the lift with it.
+    void drive(int millivolts);
     /// Run to @p angle_deg (clamped to the limits) and hold there
     void move_to(double angle_deg);
     /// Run to the bottom and rest there
@@ -125,6 +129,8 @@ public:
     /// Holding or resting: nothing in flight
     bool is_settled() const { return state_ == State::HOME || state_ == State::HOLD; }
     bool is_busy() const { return !is_settled(); }
+    /// Resting on the bottom
+    bool is_home() const { return state_ == State::HOME; }
 
     /// Rotation sensor angle, degrees above the bottom
     double get_position() const;
@@ -142,15 +148,15 @@ private:
     int pid(double target_deg, double pos, double vel, int max_mv);
     /// Start holding @p angle_deg
     void enter_hold(double angle_deg, const char *why);
-    /// Manual voltage in direction @p dir (+1 up, -1 down), tapered near the limits
-    int manual_mv(int dir, double pos) const;
+    /// @p requested_mv tapered near the limit it drives toward (0 = at the limit)
+    int manual_mv(int requested_mv, double pos) const;
     void log_state(double pos, double vel, int desired_mv);
 
     pros::Motor &motor_;
     pros::Rotation &rotation_;
 
     State state_ = State::HOME;
-    int manual_dir_ = 0;      ///< set by move_up() / move_down(), consumed by update()
+    int manual_mv_ = 0;       ///< set by move_up() / move_down() / drive(), consumed by update()
     int last_manual_dir_ = 0; ///< direction of the last MANUAL tick, for the log
     double hold_target_deg_ = 0.0;
     double move_target_deg_ = 0.0;

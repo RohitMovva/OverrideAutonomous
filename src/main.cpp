@@ -93,8 +93,7 @@ static bool tareDriveEncodersBlocking(pros::MotorGroup &left, pros::MotorGroup &
 // Robot config
 //
 // Smart ports (2026-11-28 rebuild). Directions marked PLACEHOLDER are guesses: a negative
-// port reverses that device. Not wired yet (later commits): claw motors 5 and 8
-// (PLACEHOLDER), tower distance 6, clamp distance 9 (PLACEHOLDER). 21 is the radio.
+// port reverses that device. PH = port not confirmed. 21 is the radio.
 //
 //   1 right distance    2 back distance     3 lift rotation     4 roller motor
 //   5 left claw motor   6 tower distance    7 lift motor (PH)   8 right claw (PH)
@@ -120,6 +119,15 @@ pros::Motor roller_motor(4, pros::v5::MotorGears::green);
 
 /// ADI port PLACEHOLDER
 EnhancedDigitalOut flipper_piston(1, false);
+
+/// Claw rollers, two 5.5W that always spin together. Right port and both directions PLACEHOLDER.
+pros::MotorGroup claw_rollers({5, -8});
+/// Claw open/close piston. ADI port PLACEHOLDER; Claw::CLOSED_STATE sets which level closes.
+EnhancedDigitalOut claw_piston(2, Claw::CLOSED_STATE);
+/// Sees a piece in the jaws (auto-clamp). Port PLACEHOLDER.
+pros::Distance claw_clamp_sensor(9);
+/// Sees the tower while scoring
+pros::Distance claw_tower_sensor(6);
 
 // Wall-reset distance sensors (DistanceResetOdometry). Offsets are in inches from the
 // tracking centre to the sensor face, measured relative to each sensor's beam (see
@@ -150,6 +158,7 @@ DistanceResetOdometry::DistanceSensor left_sensor(&left_distance_sensor, LEFT_DI
 DistanceResetOdometry::DistanceSensor right_sensor(&right_distance_sensor, RIGHT_DISTANCE_ALONG, RIGHT_DISTANCE_ACROSS);
 
 Lift lift(lift_motor, lift_rotation);
+Claw claw(claw_rollers, claw_piston, claw_clamp_sensor, claw_tower_sensor, lift);
 Intake intake(intake_motors);
 Flipper flipper(flipper_piston);
 RollerMech roller_mech(roller_motor);
@@ -316,6 +325,7 @@ void initialize()
     logger->flush();
 
     lift.initialize();
+    claw.initialize();
     roller_mech.initialize();
 
     logger->log("init: lift.initialize done, usedHeap=%d", mallinfo().uordblks);
@@ -347,7 +357,7 @@ void initialize()
         Config::KS_ANGULAR, Config::KV_ANGULAR,
         Config::KA_DECEL);
 
-    robot = new Robot(&left_mg, &right_mg, &imu_sensor, &master, drive_controller, ramsete_controller, std::move(localization), &intake, &lift);
+    robot = new Robot(&left_mg, &right_mg, &imu_sensor, &master, drive_controller, ramsete_controller, std::move(localization), &intake, &lift, &claw);
     robot->setImuBiasEstimator(&imu_bias);
     logger->log("init: robot created, usedHeap=%d", mallinfo().uordblks);
     logger->flush();
@@ -416,6 +426,8 @@ void competition_initialize()
 void autonomous()
 {
     logCompState("autonomous");
+    // The score macro's release step times out in auton instead of waiting for a driver
+    claw.set_auton(true);
     logger->log("Program type: %s", program_type.c_str());
 
     if (program_type == "autonomous")
@@ -458,6 +470,7 @@ void opcontrol()
     double drivetrain_slow = 0.5;
     // Uncover the LLEMU debug lines the loop below prints to.
     route_selector.hide();
+    claw.set_auton(false);
     left_mg.set_brake_mode_all(MOTOR_BRAKE_COAST);
     right_mg.set_brake_mode_all(MOTOR_BRAKE_COAST);
     long long count = 0;
@@ -508,6 +521,8 @@ void opcontrol()
                           right_pod.get_position() / 100.0);
             lcdDebugPrint(5, "dist L %d B %d R %d mm", left_distance_sensor.get_distance(),
                           back_distance_sensor.get_distance(), right_distance_sensor.get_distance());
+            lcdDebugPrint(6, "Claw %s %s  clamp %d  tower %d mm", Claw::state_name(claw.state()),
+                          claw.is_closed() ? "CLOSED" : "OPEN", claw.clamp_mm(), claw.tower_mm());
         }
         ++count;
         left_mg.move(master.get_analog(ANALOG_LEFT_Y));
@@ -532,10 +547,23 @@ void opcontrol()
         intake.set_state(intake_state);
 
         // ------------- LIFT: L1 hold = up, L2 hold = down, holds on release -------------
+        // Either one takes the lift back from a running score macro.
         if (master.get_digital(DIGITAL_L1))
+        {
+            claw.cancel();
             lift.move_up();
+        }
         else if (master.get_digital(DIGITAL_L2))
+        {
+            claw.cancel();
             lift.move_down();
+        }
+
+        // ------------- CLAW: R2 toggles (overrides the auto-clamp), DOWN scores -------------
+        if (master.get_digital_new_press(DIGITAL_R2))
+            claw.toggle();
+        if (master.get_digital_new_press(DIGITAL_DOWN))
+            claw.score();
 
         // ------------- Y: roller half turn, B: flipper -------------
         if (master.get_digital_new_press(DIGITAL_Y))
@@ -543,9 +571,8 @@ void opcontrol()
         if (master.get_digital_new_press(DIGITAL_B))
             flipper.fire();
 
-        // R2 (claw) and DOWN (score macro) arrive with the claw.
-
         intake.update();
+        claw.update(); // before the lift: the score macro commands it for this tick
         lift.update();
         flipper.update();
 
