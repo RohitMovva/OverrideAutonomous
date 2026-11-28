@@ -104,8 +104,8 @@ EnhancedDigitalOut sticks(1, false);
 pros::Distance intake_distance_sensor(16);     ///< watches for a piece under the raised intake
 pros::Distance lift_tower_distance_sensor(3); ///< on the end effector, sees the tower while scoring
 pros::Distance lift_loader_distance_sensor(4); ///< sees a piece in the match loader while the lift waits in MATCHLOAD
-pros::Optical roller_optical(2);                ///< reads the field roller colour
-pros::Rotation roller_rotation(9);              ///< on the roller axle; roll-boundary reference
+pros::Optical roller_optical_a(2);              ///< reads the field roller colour (RollerMech sensor A)
+pros::Optical roller_optical_b(10);             ///< second roller optical (RollerMech sensor B)
 
 // Wall-reset distance sensors (DistanceResetOdometry). TUNE ports and offsets here.
 // Offsets are in inches from the tracking centre to the sensor face, measured relative
@@ -141,7 +141,7 @@ Pto pto(pto_motors, pto_solenoid, Pto::Mode::LIFT);
 Lift lift(lift_winch_rotation, lift_claw_motor, lift_tower_distance_sensor,
           lift_loader_distance_sensor, pto);
 Intake intake(pto, intake_lift_solenoid, intake_distance_sensor);
-RollerMech roller_mech(pto, roller_optical, roller_rotation);
+RollerMech roller_mech(pto, roller_optical_a, roller_optical_b);
 
 Trajectory trajectory;
 Trajectory goal_to_matchloader;

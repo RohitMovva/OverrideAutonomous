@@ -137,7 +137,7 @@ def summarize(text: str) -> Summary:
             streams.add("lift")
         if msg.startswith("DRIVEHEALTH"):
             streams.add("health")
-        if msg.startswith("ROLLERDBG"):
+        if msg.startswith(("ROLLERDBG", "ROLLEROPT")):
             streams.add("roller")
     s.streams = sorted(streams)
     return s
