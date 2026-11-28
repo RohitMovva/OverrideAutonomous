@@ -31,6 +31,8 @@ namespace
         SLOT_INTAKE_LIFT = 6, ///< intake solenoid; see INTAKE_LIFT_*
         SLOT_ROLLER = 7,      ///< roller mech on/off; see ROLLER_*
         SLOT_WAIT_LIFT = 8,   ///< hold until the lift is done; see LIFT_WAIT_*
+        SLOT_CHAINBAR = 9,    ///< chainbar pose; see CHAINBAR_*
+        SLOT_STICKS = 10,     ///< sticks piston; see STICKS_*
     };
 
     /// lift_state codes. 0 is no command, and the height slot carries a raise instead.
@@ -67,6 +69,23 @@ namespace
     /// The colour it turns to is RollerMech's target, set in main, not the route's.
     constexpr double ROLLER_ENABLE = 1.0;
     constexpr double ROLLER_DISABLE = -1.0;
+    /// Enable, and take the PTO even off a moving lift: cancels the lift (Lift::stop),
+    /// which then has no winch hold and falls if raised. Lasts until the next lift
+    /// command or a ROLLER_DISABLE.
+    constexpr double ROLLER_FORCE = 2.0;
+
+    /// chainbar codes (Chainbar::Pose). 0 is no command, so the bar holds the last pose.
+    constexpr double CHAINBAR_DORMANT = -1.0;
+    constexpr double CHAINBAR_STACK = 1.0;
+    constexpr double CHAINBAR_PIN = 2.0;
+    constexpr double CHAINBAR_ALLIANCE_EMPTY = 3.0;
+    constexpr double CHAINBAR_ALLIANCE_PIN = 4.0;
+    constexpr double CHAINBAR_NEUTRAL_PIN = 5.0;
+
+    /// sticks codes. 0 is no command, so the piston stays as the last point left it.
+    /// Down is retracted, which is how the robot boots.
+    constexpr double STICKS_UP = 1.0;
+    constexpr double STICKS_DOWN = -1.0;
 
     /// wait_lift code. 0 is no wait.
     constexpr double LIFT_WAIT_ON = 1.0;
@@ -146,7 +165,7 @@ namespace
 }
 
 Robot::Robot()
-    : m_leftDrivetrain(nullptr), m_rightDrivetrain(nullptr), m_inertial(nullptr), m_driveController(nullptr), m_ramseteController(nullptr), m_localization(nullptr), m_isFollowingTrajectory(false), m_intake(nullptr), m_lift(nullptr), m_roller(nullptr)
+    : m_leftDrivetrain(nullptr), m_rightDrivetrain(nullptr), m_inertial(nullptr), m_driveController(nullptr), m_ramseteController(nullptr), m_localization(nullptr), m_isFollowingTrajectory(false), m_intake(nullptr), m_lift(nullptr), m_roller(nullptr), m_chainbar(nullptr), m_sticks(nullptr), m_rollerForced(false)
 {
     // Default constructor initializes all pointers to null
     // Robot will not be functional until proper initialization
@@ -161,8 +180,10 @@ Robot::Robot(pros::MotorGroup *leftDrivetrain,
              std::unique_ptr<ILocalization> localization,
              Intake *intake,
              Lift *lift,
-             RollerMech *roller)
-    : m_leftDrivetrain(leftDrivetrain), m_rightDrivetrain(rightDrivetrain), m_controller(controller), m_inertial(inertial), m_driveController(driveController), m_ramseteController(ramseteController), m_localization(std::move(localization)), m_isFollowingTrajectory(false),m_intake(intake), m_lift(lift), m_roller(roller)
+             RollerMech *roller,
+             Chainbar *chainbar,
+             EnhancedDigitalOut *sticks)
+    : m_leftDrivetrain(leftDrivetrain), m_rightDrivetrain(rightDrivetrain), m_controller(controller), m_inertial(inertial), m_driveController(driveController), m_ramseteController(ramseteController), m_localization(std::move(localization)), m_isFollowingTrajectory(false),m_intake(intake), m_lift(lift), m_roller(roller), m_chainbar(chainbar), m_sticks(sticks), m_rollerForced(false)
 {
     // Validate all pointer parameters
     if (!leftDrivetrain)
@@ -418,7 +439,9 @@ void Robot::updateRoller()
         return;
     // Lowest priority on the PTO, as in opcontrol. Ticked after the intake so a stopped
     // intake releasing the motors cannot cut a roller cycle short on the same tick.
-    m_roller->set_inhibited((m_lift && m_lift->wants_pto()) ||
+    // A ROLLER_FORCE point drops the lift from that check: the lift was stopped there
+    // and gets the PTO back with its next command, which clears m_rollerForced.
+    m_roller->set_inhibited((m_lift && m_lift->wants_pto() && !m_rollerForced) ||
                             (m_intake && m_intake->get_state() != 0));
     m_roller->update();
 }
@@ -471,8 +494,22 @@ void Robot::processAction(const ActionPoint &ap)
             m_roller->set_enabled(true);
             m_roller->prime_pto();
         }
+        else if (is(roller, ROLLER_FORCE))
+        {
+            // Cancel the lift so it stops requesting LIFT every tick; it is not resumed
+            if (m_lift && m_lift->wants_pto())
+            {
+                Logger::getInstance()->log("Roller force: cancelling lift at %.1f deg",
+                                           m_lift->get_position());
+                m_lift->stop();
+            }
+            m_rollerForced = true;
+            m_roller->set_enabled(true);
+            m_roller->prime_pto();
+        }
         else if (is(roller, ROLLER_DISABLE))
         {
+            m_rollerForced = false;
             m_roller->set_enabled(false);
         }
         else
@@ -483,6 +520,9 @@ void Robot::processAction(const ActionPoint &ap)
 
     const double lift_state = slot(SLOT_LIFT_STATE);
     const double lift_height = slot(SLOT_LIFT_HEIGHT);
+    // Any lift command takes the PTO back from a forced roller
+    if (lift_state != 0.0 || lift_height != 0.0)
+        m_rollerForced = false;
     if (lift_state != 0.0)
     {
         // A score may carry a height: score there without the tower sensor (Lift::score_at).
@@ -544,6 +584,64 @@ void Robot::processAction(const ActionPoint &ap)
     else if (lift_height != 0.0)
     {
         m_lift->raise_to(lift_height);
+    }
+
+    const double chainbar = slot(SLOT_CHAINBAR);
+    if (chainbar != 0.0)
+    {
+        if (!m_chainbar)
+        {
+            Logger::getInstance()->logError("Chainbar action %f ignored: no chainbar", chainbar);
+        }
+        else if (is(chainbar, CHAINBAR_DORMANT))
+        {
+            m_chainbar->dormant();
+        }
+        else if (is(chainbar, CHAINBAR_STACK))
+        {
+            m_chainbar->pickup_stack();
+        }
+        else if (is(chainbar, CHAINBAR_PIN))
+        {
+            m_chainbar->pickup_pin();
+        }
+        else if (is(chainbar, CHAINBAR_ALLIANCE_EMPTY))
+        {
+            m_chainbar->prime_alliance_empty();
+        }
+        else if (is(chainbar, CHAINBAR_ALLIANCE_PIN))
+        {
+            m_chainbar->prime_alliance_pin();
+        }
+        else if (is(chainbar, CHAINBAR_NEUTRAL_PIN))
+        {
+            m_chainbar->prime_neutral_pin();
+        }
+        else
+        {
+            Logger::getInstance()->logError("Chainbar action %f not implemented", chainbar);
+        }
+    }
+
+    const double sticks = slot(SLOT_STICKS);
+    if (sticks != 0.0)
+    {
+        if (!m_sticks)
+        {
+            Logger::getInstance()->logError("Sticks action %f ignored: no sticks piston", sticks);
+        }
+        else if (is(sticks, STICKS_UP))
+        {
+            m_sticks->set_state(true);
+        }
+        else if (is(sticks, STICKS_DOWN))
+        {
+            m_sticks->set_state(false);
+        }
+        else
+        {
+            Logger::getInstance()->logError("Sticks action %f not implemented", sticks);
+        }
     }
 
     // After the lift command above, so a point can both start a move and wait on it.
@@ -850,6 +948,10 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
             }
             m_lift->update();
         }
+        if (m_chainbar)
+        {
+            m_chainbar->update();
+        }
 
         // Odometry hold: with no valid sensor baseline the pose is frozen, and following
         // would drive blind while the trajectory clock runs away. Stop the drive and don't
@@ -1020,6 +1122,10 @@ bool Robot::waitForLift(uint32_t timeout_ms)
             m_intake->update();
         }
         updateRoller();
+        if (m_chainbar)
+        {
+            m_chainbar->update();
+        }
 
         // Checked AFTER the first update() so the settle test reads targets the lift
         // has actually resolved for the command just issued, not the previous pose's.

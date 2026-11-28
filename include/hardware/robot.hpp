@@ -15,6 +15,8 @@
 #include "hardware/intake.hpp"
 #include "hardware/lift.hpp"
 #include "hardware/roller_mech.hpp"
+#include "hardware/chainbar.hpp"
+#include "hardware/enhanced_digital_out.hpp"
 
 #include "controllers/ramsete_controller.hpp"
 #include "controllers/drivetrain_controller.hpp"
@@ -81,8 +83,11 @@ private:
     Intake *m_intake;         ///< Intake class w/ color sorting
     Lift *m_lift;             ///< Lift + end effector (shares the PTO with the intake)
     RollerMech *m_roller;     ///< Field roller spinner (lowest PTO priority); may be null
+    Chainbar *m_chainbar;     ///< Chainbar + piston claw (own motor, no PTO); may be null
+    EnhancedDigitalOut *m_sticks; ///< Sticks piston (retracted = down); may be null
+    bool m_rollerForced;      ///< ROLLER_FORCE point active: the roller ignores the lift's PTO claim
 
-    /// Tick the roller mech, inhibited while the lift wants the PTO or the intake runs
+    /// Tick the roller mech, inhibited while the lift wants the PTO (unless forced) or the intake runs
     void updateRoller();
 
     /**
@@ -133,6 +138,10 @@ public:
      *             trajectory following, so the lift is live in autonomous.
      * @param roller Pointer to the roller mech, or null for none. Ticked alongside the
      *             intake; a route turns it on and off with its `roller` action slot.
+     * @param chainbar Pointer to the chainbar, or null for none. Ticked with the lift;
+     *             a route commands its poses with the `chainbar` action slot.
+     * @param sticks Pointer to the sticks piston, or null for none. A route raises and
+     *             lowers it with the `sticks` action slot; retracted is down.
      *
      * @pre All pointer parameters must be valid and properly initialized
      * @post Robot is fully initialized and ready for autonomous operation
@@ -148,7 +157,9 @@ public:
           std::unique_ptr<ILocalization> localization,
           Intake *intake,
           Lift *lift,
-          RollerMech *roller = nullptr);
+          RollerMech *roller = nullptr,
+          Chainbar *chainbar = nullptr,
+          EnhancedDigitalOut *sticks = nullptr);
 
     /**
      * @brief Destructor for Robot class

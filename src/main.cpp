@@ -99,8 +99,10 @@ pros::Motor lift_claw_motor(7, pros::v5::MotorGears::green);    ///< claw open/c
 
 EnhancedDigitalOut sunroof_solenoid(5, false);
 EnhancedDigitalOut pto_solenoid(3, false);
-EnhancedDigitalOut intake_lift_solenoid(2, false);
-EnhancedDigitalOut sticks(1, false);
+EnhancedDigitalOut intake_lift_solenoid(4, false);
+EnhancedDigitalOut sticks(1, false);                            ///< retracted = down; route `sticks` slot
+pros::Motor chainbar_motor(9, pros::v5::MotorGears::green);    ///< 5.5W chainbar motor (PLACEHOLDER port)
+EnhancedDigitalOut chainbar_claw_solenoid(2, false);            ///< chainbar claw piston, ADI 'D' (PLACEHOLDER port)
 pros::Distance intake_distance_sensor(16);     ///< watches for a piece under the raised intake
 pros::Distance lift_tower_distance_sensor(3); ///< on the end effector, sees the tower while scoring
 pros::Distance lift_loader_distance_sensor(4); ///< sees a piece in the match loader while the lift waits in MATCHLOAD
@@ -142,6 +144,7 @@ Lift lift(lift_winch_rotation, lift_claw_motor, lift_tower_distance_sensor,
           lift_loader_distance_sensor, pto);
 Intake intake(pto, intake_lift_solenoid, intake_distance_sensor);
 RollerMech roller_mech(pto, roller_optical_a, roller_optical_b);
+Chainbar chainbar(chainbar_motor, chainbar_claw_solenoid);
 
 Trajectory trajectory;
 Trajectory goal_to_matchloader;
@@ -252,6 +255,7 @@ void initialize()
     logger->flush();
 
     lift.initialize();
+    chainbar.initialize();
     roller_mech.set_target_color(RollerMech::Color::BLUE); // TODO: pick from alliance selector
 
     logger->log("init: lift.initialize done, usedHeap=%d", mallinfo().uordblks);
@@ -283,7 +287,7 @@ void initialize()
         Config::KS_ANGULAR, Config::KV_ANGULAR,
         Config::KA_DECEL);
 
-    robot = new Robot(&left_mg, &right_mg, &imu_sensor, &master, drive_controller, ramsete_controller, std::move(localization), &intake, &lift, &roller_mech);
+    robot = new Robot(&left_mg, &right_mg, &imu_sensor, &master, drive_controller, ramsete_controller, std::move(localization), &intake, &lift, &roller_mech, &chainbar, &sticks);
     robot->setImuBiasEstimator(&imu_bias);
     logger->log("init: robot created, usedHeap=%d", mallinfo().uordblks);
     logger->flush();
@@ -407,6 +411,8 @@ void opcontrol()
     // Driver control: always armed, but never shifts the PTO (autonomous changes both)
     roller_mech.set_enabled(true);
     roller_mech.set_shifts_pto(false);
+    // Driver control starts the chainbar in the dormant pose (claw open); RIGHT cycles it
+    chainbar.dormant();
     // Start driver control with the lift claw closed rather than open and waiting on
     // the loader; L1, L2 or B releases it (Lift::grab)
     lift.grab();
@@ -420,6 +426,9 @@ void opcontrol()
     int intake_state = 0;
     int intake_pressed_dur = 0;
     bool intaking = false;
+    /// How long the chainbar holds at ALLIANCE_EMPTY with the claw open before DORMANT
+    constexpr uint32_t CHAINBAR_RELEASE_MS = 200;
+    uint32_t chainbar_release_start_ms = 0; ///< pros::millis() when that claw opened
 
     uint32_t last_loop_ms = pros::millis();
     uint32_t worst_period_ms = 0;
@@ -454,6 +463,9 @@ void opcontrol()
         // Update the LCD at ~4 Hz
         if (count % 25 == 0)
         {
+            lcdDebugPrint(0, "Chain %s/%s %.1f->%.1f %dmV", Chainbar::pose_name(chainbar.pose()),
+                          Chainbar::state_name(chainbar.state()), chainbar.get_angle(),
+                          chainbar.target_angle(), chainbar.last_mv());
             lcdDebugPrint(1, "count: %lld", count);
             lcdDebugPrint(2, "Lift %s / %s", Lift::state_name(lift.state()), Lift::mode_name(lift.mode()));
             lcdDebugPrint(3, "winch %.1f  claw %s %.0f deg %d mV", lift.get_position(),
@@ -522,8 +534,30 @@ void opcontrol()
         if (master.get_digital_new_press(DIGITAL_DOWN))
             sticks.toggle();
             
-        if (master.get_digital_new_press(DIGITAL_RIGHT)){
-            sunroof_solenoid.toggle();
+        // RIGHT: chainbar cycle DORMANT -> PIN (pickup) -> NEUTRAL_PIN -> ALLIANCE_EMPTY.
+        // It drops back to DORMANT on its own once ALLIANCE_EMPTY settles; a press while
+        // it is still heading there sends it to DORMANT early.
+        if (master.get_digital_new_press(DIGITAL_RIGHT))
+        {
+            switch (chainbar.pose())
+            {
+            case Chainbar::Pose::DORMANT:     chainbar.pickup_pin(); break;
+            case Chainbar::Pose::PIN:         chainbar.prime_neutral_pin(); break;
+            case Chainbar::Pose::NEUTRAL_PIN: chainbar.prime_alliance_empty(); break;
+            default:                          chainbar.dormant(); break;
+            }
+        }
+        // Settled at ALLIANCE_EMPTY: open the claw, give the piece CHAINBAR_RELEASE_MS to
+        // drop, then return to DORMANT
+        if (chainbar.pose() == Chainbar::Pose::ALLIANCE_EMPTY && chainbar.is_settled())
+        {
+            if (!chainbar.claw_open())
+            {
+                chainbar.toggle_claw();
+                chainbar_release_start_ms = pros::millis();
+            }
+            else if (pros::millis() - chainbar_release_start_ms >= CHAINBAR_RELEASE_MS)
+                chainbar.dormant();
         }
 
         // Motors shared by PTO so winch takes priority if moving. Commanding the lift
@@ -547,6 +581,7 @@ void opcontrol()
         intake.update();
         roller_mech.update();
         lift.update();
+        chainbar.update();
 
         // Work time this iteration (excludes the 10 ms sleep)
         uint32_t work_ms = pros::millis() - iter_start;
