@@ -1,0 +1,533 @@
+{
+ "_source": "Onshape document f286221a6505e1730349dc5f, workspace 5888e0aa9a7feee95091599f, assembly 'Drivetrain' (65db0daef7c1f0bea2919e93), read 2026-11-23 with the Onshape REST API. Coordinates are the assembly frame at the CAD pose (lift down): x forward, z up, inches. Pivots are revolute-mate origins; masses are Onshape part masses (zip ties have no material and are left out) summed per rigid body (bodies are parts joined by fastened mates).",
+ "units": "inches, lb, degrees",
+ "pivots": {
+  "tower_lower": [
+   1.0,
+   10.55
+  ],
+  "tower_upper": [
+   1.0,
+   13.05
+  ],
+  "crank": [
+   1.0,
+   2.55
+  ],
+  "rod_crank": [
+   2.4289,
+   1.1508
+  ],
+  "rod_bar": [
+   2.4289,
+   9.1507
+  ],
+  "mid_lower": [
+   4.2151,
+   7.4015
+  ],
+  "mid_center": [
+   4.2151,
+   9.9015
+  ],
+  "mid_upper": [
+   4.2151,
+   12.9015
+  ],
+  "mt_lower": [
+   8.502,
+   5.7035
+  ],
+  "mt_upper_bar1": [
+   8.502,
+   8.7035
+  ],
+  "mt_s2_lower": [
+   8.502,
+   11.2035
+  ],
+  "mt_s2_upper": [
+   8.502,
+   13.7035
+  ],
+  "ee_lower": [
+   -1.1434,
+   1.7581
+  ],
+  "ee_upper": [
+   -1.1434,
+   4.2581
+  ]
+ },
+ "_pivots_note": "Stage 1 is a 6-bar: lower parallelogram (tower 2.5 in, bars 4.5 in, midlink lower half) and upper parallelogram (midlink upper 3.0 in, bars 6.0 in, middle tower) sharing the 10.5 in long bar. Stage 2 is a 4-bar (13.5 in bars, 2.5 in spacing) coupled 1:1 to stage 1 by the 60T gear pair at the middle tower (Onshape relation 'Gear 1'), so it turns by -dtheta. The motor drives the crank (12:48), which a push rod ties to the lower bar as a parallelogram, so the crank angle equals theta.",
+ "theta_down_deg": -44.4,
+ "theta_up_deg": 64.59,
+ "_theta_note": "theta = angle of the stage-1 bars above horizontal (pointing forward). theta_down_deg is the CAD pose (the lowest the lift sits). The document's exports 1069A_lift_down.gltf / 1069Aliftup.gltf are at -43.59 and +64.59 deg: a 108.19 deg rotation of the stage-1 channels, with the export angles fitted to the middle tower and end effector displacements (residual 0.01 in).",
+ "payload_lb": 0.72,
+ "_payload_note": "Pin + cup stacked. ESTIMATE from the CAD volumes (pin 16.9 in^3, cup 4.2 in^3) at 0.95 g/cm^3; the game manual lists no weights. Weigh a real pin and cup and update this.",
+ "design_payload_fraction": 0.5,
+ "motor": {
+  "cartridge_rpm": 100,
+  "stall_torque_nm": 2.1,
+  "ratio": 4.0,
+  "count": 1,
+  "_note": "11W motor, 100 rpm cartridge, 12T driving 48T on the crank"
+ },
+ "bodies": [
+  {
+   "link": "bar1_long",
+   "mass_lb": 0.2213,
+   "cg_in": [
+    5.404,
+    8.206
+   ],
+   "note": "CAD body 28 parts: #8-32 Nylock Nut (275-1027), 1/2\" x 1/2\" OD x #8 Nylon Spacer (275-1066)"
+  },
+  {
+   "link": "bar1_long",
+   "mass_lb": 0.0989,
+   "cg_in": [
+    4.328,
+    9.636
+   ],
+   "note": "CAD body 14 parts: Low Profile Bearing Flat (276-8023), #8-32 x 7/8\" Star Drive Screw (276-4995)"
+  },
+  {
+   "link": "bar1_lower",
+   "mass_lb": 0.0611,
+   "cg_in": [
+    2.374,
+    9.146
+   ],
+   "note": "CAD body 13 parts: #8-32 Nylock Nut (275-1027), Part 1"
+  },
+  {
+   "link": "bar1_lower",
+   "mass_lb": 0.042,
+   "cg_in": [
+    2.797,
+    8.705
+   ],
+   "note": "CAD body 8 parts: Part 1, Low Profile Bearing Flat (276-8023)"
+  },
+  {
+   "link": "bar1_lower",
+   "mass_lb": 0.0041,
+   "cg_in": [
+    1.357,
+    10.2
+   ],
+   "note": "CAD body 1 parts: #8-32 x 1/2\" Star Drive Screw (276-5007)"
+  },
+  {
+   "link": "bar1_lower",
+   "mass_lb": 0.0041,
+   "cg_in": [
+    1.714,
+    9.85
+   ],
+   "note": "CAD body 1 parts: #8-32 x 1/2\" Star Drive Screw (276-5007)"
+  },
+  {
+   "link": "bar1_lower",
+   "mass_lb": 0.0036,
+   "cg_in": [
+    1.357,
+    10.2
+   ],
+   "note": "CAD body 1 parts: #8-32 Nylock Nut (275-1027)"
+  },
+  {
+   "link": "bar1_lower",
+   "mass_lb": 0.0036,
+   "cg_in": [
+    1.714,
+    9.85
+   ],
+   "note": "CAD body 1 parts: #8-32 Nylock Nut (275-1027)"
+  },
+  {
+   "link": "bar1_upper",
+   "mass_lb": 0.1017,
+   "cg_in": [
+    7.392,
+    9.745
+   ],
+   "note": "CAD body 12 parts: 1/16\"  High Strength Shaft Spacer (276-3441), Part 1"
+  },
+  {
+   "link": "bar1_upper",
+   "mass_lb": 0.0423,
+   "cg_in": [
+    5.832,
+    11.208
+   ],
+   "note": "CAD body 5 parts: Part 1, Low Profile Bearing Flat (276-8023)"
+  },
+  {
+   "link": "bar2_lower",
+   "mass_lb": 0.1422,
+   "cg_in": [
+    5.85,
+    8.677
+   ],
+   "note": "CAD body 13 parts: 0.062\" L x 0.375\" OD Spacer, 1 x 3 x 1 x 28 Aluminum C-Channel (276-4359)"
+  },
+  {
+   "link": "bar2_lower",
+   "mass_lb": 0.0735,
+   "cg_in": [
+    3.378,
+    6.321
+   ],
+   "note": "CAD body 2 parts: 1 x 3 x 1 x 28 Aluminum C-Channel (276-4359), #8-32 Nylock Nut (275-1027)"
+  },
+  {
+   "link": "bar2_upper",
+   "mass_lb": 0.156,
+   "cg_in": [
+    4.375,
+    10.197
+   ],
+   "note": "CAD body 16 parts: #8-32 Nylock Nut (275-1027), 0.062\" L x 0.375\" OD Spacer"
+  },
+  {
+   "link": "bar2_upper",
+   "mass_lb": 0.1397,
+   "cg_in": [
+    4.139,
+    9.732
+   ],
+   "note": "CAD body 9 parts: #8-32 Nylock Nut (275-1027), #8-32 x 3/8\" Star Drive Screw (276-4991)"
+  },
+  {
+   "link": "crank",
+   "mass_lb": 0.2872,
+   "cg_in": [
+    1.114,
+    2.42
+   ],
+   "note": "CAD body 15 parts: 1/2\" High Strength Shaft Spacer (276-3441), 48T High Strength Gear V2 (276-7573)"
+  },
+  {
+   "link": "crank",
+   "mass_lb": 0.0064,
+   "cg_in": [
+    2.429,
+    1.151
+   ],
+   "note": "CAD body 1 parts: 1.679\" L x 0.375\" OD Spacer"
+  },
+  {
+   "link": "crank",
+   "mass_lb": 0.0064,
+   "cg_in": [
+    2.429,
+    1.151
+   ],
+   "note": "CAD body 1 parts: 1.679\" L x 0.375\" OD Spacer"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.5926,
+   "cg_in": [
+    -4.233,
+    3.209
+   ],
+   "note": "CAD body 63 parts: #8-32 Nylock Nut (275-1027), 1/2\" VersaHex Adapters (1/4\" Square Bore, 1/4\" Long) (217-8004)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.5926,
+   "cg_in": [
+    -4.233,
+    3.217
+   ],
+   "note": "CAD body 63 parts: #8-32 Nylock Nut (275-1027), 1/2\" VersaHex Adapters (1/4\" Square Bore, 1/4\" Long) (217-8004)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.6314,
+   "cg_in": [
+    -1.562,
+    3.263
+   ],
+   "note": "CAD body 69 parts: #8-32 Nylock Nut (275-1027), #8-32 x 1/2\" Star Drive Screw (276-5007)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.2103,
+   "cg_in": [
+    -0.375,
+    6.177
+   ],
+   "note": "CAD body 14 parts: #8-32 Nylock Nut (275-1027), #8-32 x 3/8\" Star Drive Screw (276-4991)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0575,
+   "cg_in": [
+    -0.656,
+    5.248
+   ],
+   "note": "CAD body 10 parts: #8-32 Nylock Nut (275-1027), #8-32 x 1/2\" Star Drive Screw (276-5007)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.2783,
+   "cg_in": [
+    -2.368,
+    -0.336
+   ],
+   "note": "CAD body 12 parts: Elbow Fitting (276-8637-001), #8-32 x 1\" Star Drive Screw (276-4996)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0004,
+   "cg_in": [
+    -1.143,
+    4.258
+   ],
+   "note": "CAD body 2 parts: 0.082\" L x 0.375\" OD Spacer, 0.032\" L x 0.375\" OD Spacer"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0004,
+   "cg_in": [
+    -1.143,
+    1.758
+   ],
+   "note": "CAD body 2 parts: 0.032\" L x 0.375\" OD Spacer, 0.082\" L x 0.375\" OD Spacer"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0139,
+   "cg_in": [
+    -1.939,
+    2.612
+   ],
+   "note": "CAD body 1 parts: 3.2\" Standard Shaft (276-1149)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0031,
+   "cg_in": [
+    -1.936,
+    1.616
+   ],
+   "note": "CAD body 1 parts: Shaft Collar (276-2010)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0005,
+   "cg_in": [
+    -1.939,
+    1.424
+   ],
+   "note": "CAD body 1 parts: 1/8\" x 3/8\" OD x #8 Nylon Spacer (276-6340)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0002,
+   "cg_in": [
+    -1.939,
+    1.33
+   ],
+   "note": "CAD body 1 parts: 0.062\" L x 0.375\" OD Spacer"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0002,
+   "cg_in": [
+    -1.939,
+    1.33
+   ],
+   "note": "CAD body 1 parts: 0.062\" L x 0.375\" OD Spacer"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0005,
+   "cg_in": [
+    -1.939,
+    1.424
+   ],
+   "note": "CAD body 1 parts: 1/8\" x 3/8\" OD x #8 Nylon Spacer (276-6340)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0031,
+   "cg_in": [
+    -1.939,
+    1.616
+   ],
+   "note": "CAD body 1 parts: Shaft Collar (276-2010)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0139,
+   "cg_in": [
+    -1.939,
+    2.612
+   ],
+   "note": "CAD body 1 parts: 3.2\" Standard Shaft (276-1149)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0031,
+   "cg_in": [
+    -4.761,
+    3.58
+   ],
+   "note": "CAD body 1 parts: Shaft Collar (276-2010)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0031,
+   "cg_in": [
+    -4.762,
+    3.582
+   ],
+   "note": "CAD body 1 parts: Shaft Collar (276-2010)"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.0004,
+   "cg_in": [
+    -2.734,
+    0.92
+   ],
+   "note": "CAD body 1 parts: 0.098\" L x 0.375\" OD Spacer"
+  },
+  {
+   "link": "end_effector",
+   "mass_lb": 0.017,
+   "cg_in": [
+    -3.45,
+    0.857
+   ],
+   "note": "CAD body 1 parts: Elbow Fitting (276-8637-001)"
+  },
+  {
+   "link": "middle_tower",
+   "mass_lb": 1.4037,
+   "cg_in": [
+    9.249,
+    10.456
+   ],
+   "note": "CAD body 150 parts: #8-32 Nylock Nut (275-1027), NONE"
+  },
+  {
+   "link": "middle_tower",
+   "mass_lb": 0.5024,
+   "cg_in": [
+    8.679,
+    10.806
+   ],
+   "note": "CAD body 24 parts: #8-32 Nylock Nut (275-1027), Low Profile Bearing Flat (276-8023)"
+  },
+  {
+   "link": "middle_tower",
+   "mass_lb": 0.1296,
+   "cg_in": [
+    8.584,
+    9.501
+   ],
+   "note": "CAD body 11 parts: Low Profile Bearing Flat (276-8023), #8-32 Nylock Nut (275-1027)"
+  },
+  {
+   "link": "middle_tower",
+   "mass_lb": 0.0635,
+   "cg_in": [
+    8.502,
+    8.704
+   ],
+   "note": "CAD body 6 parts: 1/16\"  High Strength Shaft Spacer (276-3441), 1/2\" High Strength Shaft Spacer (276-3441)"
+  },
+  {
+   "link": "middle_tower",
+   "mass_lb": 0.0087,
+   "cg_in": [
+    8.502,
+    5.704
+   ],
+   "note": "CAD body 5 parts: 1/2\" x 1/2\" OD x #8 Nylon Spacer (275-1066), 0.032\" L x 0.375\" OD Spacer"
+  },
+  {
+   "link": "middle_tower",
+   "mass_lb": 0.0016,
+   "cg_in": [
+    8.502,
+    8.704
+   ],
+   "note": "CAD body 2 parts: 1/16\"  High Strength Shaft Spacer (276-3441), 1/2\" High Strength Shaft Spacer (276-3441)"
+  },
+  {
+   "link": "middle_tower",
+   "mass_lb": 0.0002,
+   "cg_in": [
+    8.502,
+    5.704
+   ],
+   "note": "CAD body 1 parts: 0.062\" L x 0.375\" OD Spacer"
+  },
+  {
+   "link": "midlink",
+   "mass_lb": 0.0513,
+   "cg_in": [
+    4.155,
+    10.154
+   ],
+   "note": "CAD body 14 parts: Part 1, Low Profile Bearing Flat (276-8023)"
+  },
+  {
+   "link": "midlink",
+   "mass_lb": 0.0513,
+   "cg_in": [
+    4.139,
+    10.147
+   ],
+   "note": "CAD body 14 parts: Part 1, Low Profile Bearing Flat (276-8023)"
+  },
+  {
+   "link": "midlink",
+   "mass_lb": 0.0001,
+   "cg_in": [
+    4.215,
+    9.902
+   ],
+   "note": "CAD body 1 parts: 0.032\" L x 0.375\" OD Spacer"
+  },
+  {
+   "link": "pushrod",
+   "mass_lb": 0.0493,
+   "cg_in": [
+    2.429,
+    4.299
+   ],
+   "note": "CAD body 6 parts: Shaft Collar (276-2010), #8-32 x 1/2\" Star Drive Screw (276-5007)"
+  },
+  {
+   "link": "pushrod",
+   "mass_lb": 0.0493,
+   "cg_in": [
+    2.429,
+    4.299
+   ],
+   "note": "CAD body 6 parts: Shaft Collar (276-2010), #8-32 x 2-1/4\" Star Drive Screw (276-8015)"
+  }
+ ],
+ "keepouts": [
+  {
+   "centre": "mt_upper_bar1",
+   "radius_in": 1.4,
+   "note": "60T HS gear (2.5 in pitch dia) on the stage-1 upper bar's middle-tower pivot, -Y side ('lift gear'); 0.15 in added for the band/standoff"
+  },
+  {
+   "centre": "mt_s2_lower",
+   "radius_in": 1.4,
+   "note": "meshing 60T HS gear on the stage-2 lower bar's middle-tower pivot, -Y side"
+  }
+ ],
+ "_keepouts_note": "No post may sit inside these circles and no band may pass through them, at any angle. Bands are assumed mirrored on both sides, so the -Y gears constrain both.",
+ "theta_gltf_down_deg": -43.59
+}

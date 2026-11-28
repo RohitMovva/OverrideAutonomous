@@ -13,6 +13,10 @@
 #include "pros/motor_group.hpp"
 
 #include "hardware/intake.hpp"
+#include "hardware/lift.hpp"
+#include "hardware/roller_mech.hpp"
+#include "hardware/chainbar.hpp"
+#include "hardware/enhanced_digital_out.hpp"
 
 #include "controllers/ramsete_controller.hpp"
 #include "controllers/drivetrain_controller.hpp"
@@ -23,6 +27,7 @@
 #include "navigation/odometry.hpp"
 #include "navigation/mcl.hpp"
 #include "navigation/trajectory.hpp"
+#include "navigation/imu_bias_estimator.hpp"
 
 #include "utilities/logger.hpp"
 
@@ -46,27 +51,68 @@ private:
     RamseteController *m_ramseteController;        ///< Ramsete controller for trajectory following
     std::unique_ptr<ILocalization> m_localization; ///< Localization manager for managing localization systems
     bool m_isFollowingTrajectory;                  ///< Flag indicating if trajectory following is active
+    ImuBiasEstimator *m_imuBias = nullptr;         ///< Gyro bias source at each run start; optional
     int m_min_voltage = 0;                          ///< Voltage to keep bot from sliding back from little will
 
     bool m_feedbackEnabled;
 
+    /// A wait_lift action point is holding followTrajectory() at the current sample
+    /// until liftWaitDone() (or LIFT_WAIT_TIMEOUT_MS).
+    bool m_liftWaitPending = false;
+    uint32_t m_liftWaitStartMs = 0;              ///< pros::millis() when the hold began
+    /// Wall resets on a point that starts a wait_lift hold: done during the hold, once
+    /// the robot is still (Robot::retryPendingResets); bits are RESET_PENDING_*.
+    /// Dropped when the hold ends.
+    uint8_t m_pendingResets = 0;
+    /// Wall resets on a point without a hold that were refused only for an unsettled
+    /// window or motion: retried while driving (Robot::retryTouchAndGoResets) for up to
+    /// DISTANCE_RESET_RETRY_MS. Bits are RESET_PENDING_*; start times are indexed like
+    /// PENDING_RESETS (left, right, front).
+    uint8_t m_retryResets = 0;
+    uint32_t m_retryStartMs[3] = {0, 0, 0};
+    /// Last sample followTrajectory() drove to; the hold keeps driving to it at rest
+    std::optional<TrajectoryPoint> m_lastTrajectoryPoint;
+    /// DRIVECTL idx: 0-based index of the sample being driven to, counting samples only
+    /// (action rows take no planner time), so idx * 10 ms is its time on the plan. The
+    /// wait_lift hold repeats the index of the sample it holds at.
+    uint32_t m_sampleIndex = 0;
+    /// DRIVECTL row: rows (samples and action rows) read from the trajectory so far
+    uint32_t m_rowIndex = 0;
 
 
-    EnhancedDigitalOut *little_will; ///< Digital output for little will
-    EnhancedDigitalOut *wing;        ///< Digital output for wing
     Intake *m_intake;         ///< Intake class w/ color sorting
+    Lift *m_lift;             ///< Lift + end effector (shares the PTO with the intake)
+    RollerMech *m_roller;     ///< Field roller spinner (lowest PTO priority); may be null
+    Chainbar *m_chainbar;     ///< Chainbar + piston claw (own motor, no PTO); may be null
+    EnhancedDigitalOut *m_sticks; ///< Sticks piston (retracted = down); may be null
+    bool m_rollerForced;      ///< ROLLER_FORCE point active: the roller ignores the lift's PTO claim
+
+    /// Tick the roller mech, inhibited while the lift wants the PTO (unless forced) or the intake runs
+    void updateRoller();
 
     /**
      * @brief Process a trajectory point from the trajectory
      * @param tp Trajectory point containing kinematic data
+     * @param hold True when the wait_lift hold drives to the held sample at rest
+     *             (logged as hold=1 on the DRIVECTL line)
      */
-    void processTrajectory(const TrajectoryPoint &tp);
+    void processTrajectory(const TrajectoryPoint &tp, bool hold = false);
 
     /**
      * @brief Process an action point from the trajectory
      * @param ap Action point containing actions to execute
      */
     void processAction(const ActionPoint &ap);
+
+    /// Run m_pendingResets once the robot is still; called each tick of a wait_lift hold
+    void retryPendingResets();
+
+    /// Log and drop any m_pendingResets left when a hold ends
+    void dropPendingResets(const char *why);
+
+    /// Retry m_retryResets on the first tick DistanceResetOdometry::settled() passes, or
+    /// drop them after DISTANCE_RESET_RETRY_MS; called every followTrajectory() tick
+    void retryTouchAndGoResets();
 
 public:
     /**
@@ -87,6 +133,15 @@ public:
      * @param driveController Pointer to drivetrain velocity controller
      * @param ramseteController Pointer to Ramsete controller for path following
      * @param localization Unique pointer to localization interface
+     * @param intake Pointer to the intake subsystem
+     * @param lift Pointer to the lift subsystem. Robot ticks its update() during
+     *             trajectory following, so the lift is live in autonomous.
+     * @param roller Pointer to the roller mech, or null for none. Ticked alongside the
+     *             intake; a route turns it on and off with its `roller` action slot.
+     * @param chainbar Pointer to the chainbar, or null for none. Ticked with the lift;
+     *             a route commands its poses with the `chainbar` action slot.
+     * @param sticks Pointer to the sticks piston, or null for none. A route raises and
+     *             lowers it with the `sticks` action slot; retracted is down.
      *
      * @pre All pointer parameters must be valid and properly initialized
      * @post Robot is fully initialized and ready for autonomous operation
@@ -100,9 +155,11 @@ public:
           DrivetrainController *driveController,
           RamseteController *ramseteController,
           std::unique_ptr<ILocalization> localization,
-          EnhancedDigitalOut *littleWill,
-          EnhancedDigitalOut *wing,
-          Intake *intake);
+          Intake *intake,
+          Lift *lift,
+          RollerMech *roller = nullptr,
+          Chainbar *chainbar = nullptr,
+          EnhancedDigitalOut *sticks = nullptr);
 
     /**
      * @brief Destructor for Robot class
@@ -132,6 +189,10 @@ public:
      *          and field boundaries before execution
      */
     bool followTrajectory(Trajectory &trajectory, std::optional<Pose> start_pose = std::nullopt);
+
+    /// Where followTrajectory() gets the IMU gyro bias for odometry when a run starts
+    /// (after the calibration wait). Without one, odometry uses no bias correction.
+    void setImuBiasEstimator(ImuBiasEstimator *estimator) { m_imuBias = estimator; }
 
     bool followTrajectories(std::vector<Trajectory> &trajectories);
 
@@ -177,10 +238,77 @@ public:
     bool isInitialized() const;
 
     /**
+     * @brief Log drive temperature, current, power, efficiency and over-temp,
+     *        ONE LINE PER MOTOR, tagged with its physical port.
+     *
+     * Self-throttling to DRIVE_HEALTH_LOG_MS, so it is safe to call every tick.
+     *
+     * Motivated by 08/01: the left side needed 27.1 then 37.1 motor units MORE than the
+     * kS+kV model to hold 30-40 in/s (08012026-8 and -9) against 5.8-8.9 in -3..-6, while
+     * the right side was unchanged across all seven runs. That was only recoverable by
+     * back-calculating PWM-per-in/s from the velocity logs, and only because the fault was
+     * one-sided and large.
+     *
+     * The fields are logged PER MOTOR because the two motors on a side are mechanically
+     * coupled: they turn at the same speed under the same command, so the healthy one is
+     * the control for the sick one, and no separate baseline run is needed. Read them
+     * together -- each alone is ambiguous:
+     *
+     *   current  the load the motor is actually carrying
+     *   power    P/I recovers the volts the motor really saw, so a motor that is not
+     *            getting its command (bad connector, damaged wire, failing winding) shows
+     *            up as low power for the same command while its partner is normal
+     *   eff      mechanical out over electrical in; the direct read on a motor burning
+     *            its input as heat (bearings, internal drag). Compare only at MATCHED
+     *            speed -- efficiency is near zero at stall for a perfectly good motor
+     *   temp/ovt the V5 derates torque in steps as it heats, and nothing else says so
+     *
+     * Costs two smart-port reads per motor per metric, hence the throttle rather than a
+     * per-tick line: the control loop has a 10 ms budget.
+     *
+     * @param context Short tag identifying the caller, e.g. "auton" or "driver"
+     */
+    void logDriveHealth(const char *context);
+
+    /// Sampling period for logDriveHealth(). 100 ms gives ~17 samples across the first
+    /// trajectory segment -- enough to see a derate develop -- for ~1% more log volume.
+    static constexpr uint32_t DRIVE_HEALTH_LOG_MS = 100;
+
+    /**
      * @brief Tune track width for the robot
      */
 
     void tuneTrackWidth();
+
+    // ---- Lift ---------------------------------------------------------------
+    //
+    // Autonomous drives the lift from action points (Robot::processAction). Commands are
+    // NON-BLOCKING: they arm the move and the lift advances one step per followTrajectory()
+    // tick. Use waitForLift() where lift and drive must be sequenced.
+    //
+    // Between trajectories nothing is ticking the lift, so a command issued there does
+    // not start moving until the next followTrajectory() or waitForLift().
+
+    /// True while the lift is moving (raising, slewing to a stop, or returning home)
+    bool liftBusy() const;
+
+    /// True when the lift is on its target and nothing is in flight.
+    bool liftSettled() const;
+
+    /// True when a wait_lift hold is over: a score once its pose is set
+    /// (Lift::score_released), anything else once the lift settles.
+    bool liftWaitDone() const;
+
+    /**
+     * @brief Block until the lift settles, ticking it at Config::DT.
+     *
+     * Use between trajectories, where nothing else is driving Lift::update(). The
+     * drivetrain is not commanded here -- this only turns the lift.
+     *
+     * @param timeout_ms give up after this long
+     * @return true if the lift settled, false on timeout (logged) or no lift attached
+     */
+    bool waitForLift(uint32_t timeout_ms);
 
     // Disable copy constructor and assignment operator
     Robot(const Robot &) = delete;

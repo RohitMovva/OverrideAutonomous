@@ -16,14 +16,18 @@ temp.errors
 *.ini
 .d/
 
-# Logs
-*.log
+# Test suite artifacts
+tests/output/
+__pycache__/
+.pytest_cache/
+
 logs/
-robot_log_19700101000000.txt
+tests/*_split/
 
-# Velocity files
-velocity_graphs/
+# Log viewer caches (index, parsed runs, tinted field, viewer.log)
+log_viewer/.cache/
 
-# route files
-routes.h
-
+# Overhead camera: generated printables and mount STLs (regenerate from camera/)
+camera/printables/
+camera/mount/*.stl
+camera/mount/tag_plates/

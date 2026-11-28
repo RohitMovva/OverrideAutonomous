@@ -1,0 +1,12 @@
+pytest
+matplotlib
+numpy
+# log viewer (python -m log_viewer)
+pyqt6
+pyqtgraph==0.14.0
+pyqtdarktheme-fork==2.3.6
+# overhead-camera ground truth (camera/): AprilTag detection, lens calibration
+opencv-contrib-python-headless
+# optional:
+#   pillow      — GIF export for `visualize.py animate* --gif`
+#   mplcursors  — hover tooltips on interactive (--show) plots

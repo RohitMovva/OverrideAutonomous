@@ -68,9 +68,11 @@
      Logger();
  
      /**
-      * @brief Generates a unique filename based on current timestamp
+      * @brief Picks this boot's log file name (one file per boot)
       * 
-      * Creates a filename in the format: /usd/robot_log_YYYYMMDD_HHMMSS.txt
+      * One file per boot: /usd/logs/boot_NNNN.txt (or /usd/boot_NNNN.txt when the
+      * card has no logs folder), numbered after the highest boot already on the
+      * card. The brain has no clock, so a date-based name is not possible.
       */
      void generateLogFilename();
  
@@ -96,7 +98,19 @@
       * Runs in a separate task to prevent blocking the main thread.
       */
      void processLogQueue();
- 
+
+     /**
+      * @brief Format one message with its timestamp and write it to file (no flush;
+      *        processLogQueue flushes per batch). Called only from the logging task.
+      */
+     void writeMessage(const LogMessage& msg);
+
+     /// fflush the log file under the SD lock. Logging task only.
+     void flushFile();
+
+     /// Longest the logging task goes without a flush while draining a backlog (ms)
+     static constexpr uint32_t FLUSH_INTERVAL_MS = 100;
+
      /**
       * @brief Adds a message to the logging queue
       * @param level Log level string (INFO, DEBUG, WARNING, ERROR, LOG)
@@ -198,7 +212,19 @@
       * Returns the full path to the current log file being written to.
       */
      const std::string& getLogFilename() const;
- 
+
+     /**
+      * @brief Block until every message queued so far has been written to the SD
+      *        card.
+      *
+      * Logging is asynchronous: log() only enqueues, and a background task writes
+      * to the file. If the program crashes or the brain is powered off, anything
+      * still in the queue is lost. Call this after a message you MUST see on disk
+      * (e.g. init-progress diagnostics for chasing a boot-time crash) so it is
+      * persisted before continuing. Bounded (~500 ms) so it can never hang init.
+      */
+     void flush();
+
      /**
       * @brief Closes the logger and cleans up resources
       * 
