@@ -92,6 +92,43 @@ bool DistanceResetOdometry::isStill() const
            std::fabs((vr - vl) / Config::WHEEL_BASE_WIDTH) <= Config::DISTANCE_RESET_STILL_ANGULAR_SPEED;
 }
 
+std::size_t DistanceResetOdometry::collectWindow(const ReadingHistory& history, uint32_t now_ms,
+                                                 std::array<double, ReadingHistory::CAPACITY>& out)
+{
+    std::size_t n = 0;
+    const std::size_t oldest = (history.next + ReadingHistory::CAPACITY - history.count) % ReadingHistory::CAPACITY;
+    for (std::size_t k = 0; k < history.count; ++k) {
+        const auto& s = history.samples[(oldest + k) % ReadingHistory::CAPACITY];
+        if (now_ms - s.t_ms <= Config::DISTANCE_RESET_WINDOW_MS) {
+            out[n++] = s.mm / 25.4;
+        }
+    }
+    return n;
+}
+
+bool DistanceResetOdometry::settled(Side which) const
+{
+    const SideInfo info = side(which);
+    if (info.sensor.sensor == nullptr) {
+        return false;
+    }
+    // Same window, median, IQR and motion tests as reset(), without its logging
+    std::array<double, ReadingHistory::CAPACITY> window{};
+    const std::size_t n = collectWindow(info.history, pros::millis(), window);
+    if (n < Config::DISTANCE_RESET_MIN_SAMPLES) {
+        return false;
+    }
+    std::sort(window.begin(), window.begin() + n);
+    const double median = (n % 2) ? window[n / 2] : 0.5 * (window[n / 2 - 1] + window[n / 2]);
+    const double spread = window[(3 * n) / 4] - window[n / 4];
+    if (spread > Config::DISTANCE_RESET_MAX_SPREAD_BASE + Config::DISTANCE_RESET_MAX_SPREAD_FRACTION * median) {
+        return false;
+    }
+    double rangeRate, angularRate;
+    return motionError(info.sensor, median, info.angle_deg, rangeRate, angularRate) <=
+           Config::DISTANCE_RESET_MAX_MOTION_ERROR;
+}
+
 DistanceResetOdometry::ResetResult DistanceResetOdometry::reset(const DistanceSensor& sensor,
                                                                 const ReadingHistory& history,
                                                                 double sensor_angle,
@@ -102,18 +139,10 @@ DistanceResetOdometry::ResetResult DistanceResetOdometry::reset(const DistanceSe
     }
 
     // Valid readings from the last DISTANCE_RESET_WINDOW_MS. update() ran earlier this
-    // tick, so the newest one is current.
-    const uint32_t now = pros::millis();
+    // tick, so the newest one is current. Oldest first, so the logged readings below are
+    // in time order.
     std::array<double, ReadingHistory::CAPACITY> window{};
-    std::size_t n = 0;
-    // Oldest first, so the logged readings below are in time order.
-    const std::size_t oldest = (history.next + ReadingHistory::CAPACITY - history.count) % ReadingHistory::CAPACITY;
-    for (std::size_t k = 0; k < history.count; ++k) {
-        const auto& s = history.samples[(oldest + k) % ReadingHistory::CAPACITY];
-        if (now - s.t_ms <= Config::DISTANCE_RESET_WINDOW_MS) {
-            window[n++] = s.mm / 25.4;
-        }
-    }
+    const std::size_t n = collectWindow(history, pros::millis(), window);
 
     // Raw readings, oldest first, before sorting: shows whether a wide window is drift
     // (the robot moving) or noise (values jumping).
@@ -154,7 +183,7 @@ DistanceResetOdometry::ResetResult DistanceResetOdometry::reset(const DistanceSe
     if (spread > maxSpread) {
         Logger::getInstance()->logWarning("Distance reset rejected: readings IQR %f in (max %f)",
                                           spread, maxSpread);
-        return ResetResult::Rejected;
+        return ResetResult::Unsettled;
     }
 
     double rangeRate, angularRate;

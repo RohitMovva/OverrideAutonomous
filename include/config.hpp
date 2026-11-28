@@ -260,6 +260,14 @@ namespace Config
     /// Were the only gate (DISTANCE_RESET_MAX_LINEAR/ANGULAR_SPEED) until 2026-09-30.
     constexpr double DISTANCE_RESET_STILL_LINEAR_SPEED = 3.0;
     constexpr double DISTANCE_RESET_STILL_ANGULAR_SPEED = 0.25;
+
+    /// How long, in ms, a reset on a point without a wait_lift hold keeps retrying after
+    /// it was refused only for an unsettled window (IQR) or motion. It is retried, while
+    /// the route carries on, on the first tick both gates pass (Robot::retryTouchAndGoResets).
+    /// Boot 0325 (skills5, 2026-11-02): 5 of 6 matchloader resets were refused on the IQR
+    /// while the robot settled into the loader. Offline, every one would have passed
+    /// 10-60 ms later.
+    constexpr uint32_t DISTANCE_RESET_RETRY_MS = 250;
 }
 
 #endif

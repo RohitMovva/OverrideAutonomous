@@ -62,6 +62,12 @@ private:
     /// the robot is still (Robot::retryPendingResets); bits are RESET_PENDING_*.
     /// Dropped when the hold ends.
     uint8_t m_pendingResets = 0;
+    /// Wall resets on a point without a hold that were refused only for an unsettled
+    /// window or motion: retried while driving (Robot::retryTouchAndGoResets) for up to
+    /// DISTANCE_RESET_RETRY_MS. Bits are RESET_PENDING_*; start times are indexed like
+    /// PENDING_RESETS (left, right, front).
+    uint8_t m_retryResets = 0;
+    uint32_t m_retryStartMs[3] = {0, 0, 0};
     /// Last sample followTrajectory() drove to; the hold keeps driving to it at rest
     std::optional<TrajectoryPoint> m_lastTrajectoryPoint;
 
@@ -90,6 +96,10 @@ private:
 
     /// Log and drop any m_pendingResets left when a hold ends
     void dropPendingResets(const char *why);
+
+    /// Retry m_retryResets on the first tick DistanceResetOdometry::settled() passes, or
+    /// drop them after DISTANCE_RESET_RETRY_MS; called every followTrajectory() tick
+    void retryTouchAndGoResets();
 
 public:
     /**

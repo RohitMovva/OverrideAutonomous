@@ -54,8 +54,18 @@ public:
     enum class ResetResult
     {
         Applied,  ///< Pose corrected
-        Moving,   ///< Refused only because the robot was moving; worth retrying once still
-        Rejected, ///< Refused for anything else (no sensor, noisy window, beam angle, jump)
+        Moving,    ///< Refused only because the robot was moving; worth retrying once still
+        Unsettled, ///< Refused only because the window's readings disagree (IQR); worth retrying as they settle
+        Rejected,  ///< Refused for anything else (no sensor, too few readings, beam angle, jump)
+    };
+
+    /// Which reset sensor
+    enum class Side
+    {
+        Front,
+        Back,
+        Left,
+        Right,
     };
 
 private:
@@ -96,13 +106,10 @@ private:
     ResetResult reset(const DistanceSensor& sensor, const ReadingHistory& history, double sensor_angle,
                       bool checkMotion);
 
-    enum class Side
-    {
-        Front,
-        Back,
-        Left,
-        Right,
-    };
+    /// Copy the readings from the last DISTANCE_RESET_WINDOW_MS into out, oldest first,
+    /// and return how many there are
+    static std::size_t collectWindow(const ReadingHistory& history, uint32_t now_ms,
+                                     std::array<double, ReadingHistory::CAPACITY>& out);
 
     /// The sensor, its history and its beam angle (degrees CCW from the heading)
     struct SideInfo
@@ -169,6 +176,11 @@ public:
     /// True when the wheels are inside DISTANCE_RESET_STILL_*: the robot has stopped,
     /// not just stopped closing on the wall. What a reset deferred to a hold waits for.
     bool isStill() const;
+
+    /// True when a reset from this sensor would now pass the window (sample count and IQR)
+    /// and motion gates. Logs nothing, so it can be polled every tick; the beam-angle and
+    /// correction gates are left to the reset itself.
+    bool settled(Side which) const;
 
     /// Odometry update plus one reading from every reset sensor
     void update() override;

@@ -67,11 +67,13 @@ namespace
         uint8_t bit;
         const char *name;
         DistanceResetOdometry::ResetResult (DistanceResetOdometry::*reset)(bool);
+        DistanceResetOdometry::Side side;
     };
+    /// Indexed in the same order as Robot::m_retryStartMs
     const PendingReset PENDING_RESETS[] = {
-        {RESET_PENDING_LEFT, "left", &DistanceResetOdometry::resetLeft},
-        {RESET_PENDING_RIGHT, "right", &DistanceResetOdometry::resetRight},
-        {RESET_PENDING_FRONT, "front", &DistanceResetOdometry::resetFront},
+        {RESET_PENDING_LEFT, "left", &DistanceResetOdometry::resetLeft, DistanceResetOdometry::Side::Left},
+        {RESET_PENDING_RIGHT, "right", &DistanceResetOdometry::resetRight, DistanceResetOdometry::Side::Right},
+        {RESET_PENDING_FRONT, "front", &DistanceResetOdometry::resetFront, DistanceResetOdometry::Side::Front},
     };
     /// in/s. A hold only starts if the sample before the point is slower than this: the
     /// planner stops at every wait_lift node (worst export ~1 in/s from 10 ms sampling),
@@ -532,13 +534,28 @@ void Robot::processAction(const ActionPoint &ap)
         // arriving (often pivoting onto a goal) moves it in ways the wheels don't see.
         // Without one (a side sensor at a touch-and-go node like the matchloader), try
         // now; the motion gate lets it through when the motion barely changes the reading.
+        // Arriving, the robot is often still settling against the loader, so a refusal
+        // for that alone is retried for DISTANCE_RESET_RETRY_MS (retryTouchAndGoResets).
         if (m_liftWaitPending)
         {
             m_pendingResets |= which.bit;
             Logger::getInstance()->log("Distance reset (%s) waits for the robot to be still in the hold", which.name);
             return;
         }
-        (odometry->*which.reset)(true);
+        const auto result = (odometry->*which.reset)(true);
+        if (result == DistanceResetOdometry::ResetResult::Moving ||
+            result == DistanceResetOdometry::ResetResult::Unsettled)
+        {
+            m_retryResets |= which.bit;
+            m_retryStartMs[&which - PENDING_RESETS] = pros::millis();
+            Logger::getInstance()->log("Distance reset (%s) retries for up to %u ms as the readings settle",
+                                       which.name, (unsigned)Config::DISTANCE_RESET_RETRY_MS);
+        }
+        else
+        {
+            // A fresh attempt supersedes an earlier one still retrying on this sensor
+            m_retryResets &= ~which.bit;
+        }
     };
 
     if (slot(SLOT_RESET_LEFT) == 1.0)
@@ -552,6 +569,44 @@ void Robot::processAction(const ActionPoint &ap)
     if (slot(SLOT_RESET_FRONT) != 0.0)
     {
         resetOdometry(PENDING_RESETS[2]);
+    }
+}
+
+void Robot::retryTouchAndGoResets()
+{
+    if (m_retryResets == 0)
+    {
+        return;
+    }
+    auto *odometry = dynamic_cast<DistanceResetOdometry *>(m_localization.get());
+    if (!odometry)
+    {
+        m_retryResets = 0;
+        return;
+    }
+    const uint32_t now = pros::millis();
+    for (std::size_t i = 0; i < sizeof(PENDING_RESETS) / sizeof(PENDING_RESETS[0]); ++i)
+    {
+        const PendingReset &pending = PENDING_RESETS[i];
+        if (!(m_retryResets & pending.bit))
+        {
+            continue;
+        }
+        const uint32_t waited_ms = now - m_retryStartMs[i];
+        // settled() is the quiet version of the window and motion gates, so only the
+        // attempt that should pass writes a DISTANCE RESET block to the log. One try.
+        if (odometry->settled(pending.side))
+        {
+            Logger::getInstance()->log("Distance reset (%s) retried %u ms after the point", pending.name, waited_ms);
+            (odometry->*pending.reset)(true);
+            m_retryResets &= ~pending.bit;
+        }
+        else if (waited_ms >= Config::DISTANCE_RESET_RETRY_MS)
+        {
+            Logger::getInstance()->logWarning("Distance reset (%s) skipped: readings never settled within %u ms",
+                                              pending.name, (unsigned)Config::DISTANCE_RESET_RETRY_MS);
+            m_retryResets &= ~pending.bit;
+        }
     }
 }
 
@@ -625,6 +680,7 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
     m_isFollowingTrajectory = true;
     m_liftWaitPending = false;
     m_pendingResets = 0;
+    m_retryResets = 0;
     m_lastTrajectoryPoint.reset();
 
     Logger::getInstance()->log("Following trajectory with %s localization",
@@ -745,6 +801,11 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
             Logger::getInstance()->log("Odometry valid; resuming after %u ms hold",
                                        pros::millis() - odom_hold_start_ms);
         }
+
+        // Touch-and-go resets refused while the robot settled. Here, after the odometry
+        // hold, so it never runs on a frozen pose, and before the wait_lift hold, so a
+        // hold starting right after the point doesn't stall it.
+        retryTouchAndGoResets();
 
         // wait_lift hold: stay on the stop sample, at rest, until the lift is done. Checked
         // after update() so the test reads the state the command has actually resolved to.
