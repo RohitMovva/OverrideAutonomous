@@ -5,7 +5,7 @@ Odometry::Odometry(pros::MotorGroup &left, pros::MotorGroup &right,
                    pros::Rotation &vertical, pros::Rotation &lateral, pros::Imu &imuSensor,
                    bool enable_heading_filter,
                    bool enable_velocity_filters)
-    : leftDrive(left), rightDrive(right), verticalEncoder(vertical), lateralEncoder(lateral), imu(imuSensor),
+    : leftDrive(left), rightDrive(right), leftPod(vertical), rightPod(lateral), imu(imuSensor),
       leftVelocityObserver(Config::KS, Config::KV, Config::KA, Config::VELOCITY_OBSERVER_GAIN,
                            Config::VELOCITY_OBSERVER_DISTURBANCE_GAIN),
       rightVelocityObserver(Config::KS, Config::KV, Config::KA, Config::VELOCITY_OBSERVER_GAIN,
@@ -42,13 +42,14 @@ void Odometry::seedSensorBaseline()
     prevRightPos = getMotorPositionsInches(rightDrive.get_position_all(),
                                            Config::RIGHT_ODOM_MOTOR_MASK);
 
-    verticalFallback = false;
-    lateralFallback = false;
-    hasPrevVertical = readTrackingWheel(verticalEncoder, Config::VERTICAL_TRACKING_WHEEL_DIAMETER,
-                                        prevVerticalPos);
-    hasPrevLateral = readTrackingWheel(lateralEncoder, Config::LATERAL_TRACKING_WHEEL_DIAMETER,
-                                       prevLateralPos);
-    verticalChangeTime = lateralChangeTime = Units::millisecondsToSeconds(pros::millis());
+    leftPodFallback = false;
+    rightPodFallback = false;
+    hasPrevLeftPod = readTrackingWheel(leftPod, Config::LEFT_POD_DIAMETER,
+                                        prevLeftPodPos);
+    hasPrevRightPod = readTrackingWheel(rightPod, Config::RIGHT_POD_DIAMETER,
+                                       prevRightPodPos);
+    leftPodChangeTime = rightPodChangeTime = Units::millisecondsToSeconds(pros::millis());
+    forwardTravel = sidewaysTravel = 0.0;
 
     const double rotation = imu.get_rotation();
     prevImuRotation = std::isfinite(rotation) ? rotation : 0.0;
@@ -97,12 +98,10 @@ void Odometry::update()
     std::vector<double> rightPositions =
         getMotorPositionsInches(rawRightPositions, Config::RIGHT_ODOM_MOTOR_MASK);
 
-    double verticalPos = 0.0;
-    double lateralPos = 0.0;
-    const bool verticalRead = readTrackingWheel(verticalEncoder, Config::VERTICAL_TRACKING_WHEEL_DIAMETER,
-                                                verticalPos);
-    const bool lateralRead = readTrackingWheel(lateralEncoder, Config::LATERAL_TRACKING_WHEEL_DIAMETER,
-                                               lateralPos);
+    double leftPodPos = 0.0;
+    double rightPodPos = 0.0;
+    const bool leftPodRead = readTrackingWheel(leftPod, Config::LEFT_POD_DIAMETER, leftPodPos);
+    const bool rightPodRead = readTrackingWheel(rightPod, Config::RIGHT_POD_DIAMETER, rightPodPos);
 
     // Log the same snapshot used above, and only motors that exist. This drive
     // has two motors per side; indexing [2] was an out-of-bounds read.
@@ -151,61 +150,85 @@ void Odometry::update()
         deltaRight = 0.0;
     }
 
-    // Tracking wheel deltas. A wheel needs a reading now AND last tick; when one is
-    // missing, or the delta is a jump no drivetrain can make, fall back for this tick:
-    // the vertical wheel to the drive-encoder average, the lateral wheel to "no
-    // sideslip". The baseline is re-taken from whatever reads now, so a sensor that
-    // reconnects is used again from the following tick.
+    // Pod deltas. A pod needs a reading now AND last tick, and a delta no drivetrain can
+    // make (a sensor glitch) is refused. With both pods usable, forward and sideways come
+    // from the two-pod solve; with one, forward comes from it assuming no sideslip; with
+    // none, forward is the drive-encoder average and sideways is zero. The baseline is
+    // re-taken from whatever reads now, so a pod that reconnects is used again from the
+    // following tick.
     const double driveForward = (deltaLeft + deltaRight) / 2.0;
-    double deltaVertical = verticalPos - prevVerticalPos;
-    double deltaLateral = lateralPos - prevLateralPos;
-    // A wheel's delta may hold the travel of every tick since its reading last changed
+    const double deltaLeftPod = leftPodPos - prevLeftPodPos;
+    const double deltaRightPod = rightPodPos - prevRightPodPos;
+    // A pod's delta may hold the travel of every tick since its reading last changed
     // (see Config::TRACKING_WHEEL_MAX_STALE_TICKS), so gate it over that span.
-    const auto wheelMaxDelta = [&](double changeTime) {
+    const auto podMaxDelta = [&](double changeTime) {
         const double span = std::clamp(currentTime - changeTime, deltaTime,
                                        Config::TRACKING_WHEEL_MAX_STALE_TICKS * deltaTime);
         return Config::FREE_WHEEL_VELOCITY * span * 1.5;
     };
-    const bool verticalOk = verticalRead && hasPrevVertical &&
-                            std::abs(deltaVertical) <= wheelMaxDelta(verticalChangeTime);
-    const bool lateralOk = lateralRead && hasPrevLateral &&
-                           std::abs(deltaLateral) <= wheelMaxDelta(lateralChangeTime);
-    if (verticalRead && deltaVertical != 0.0)
+    const bool leftPodOk = leftPodRead && hasPrevLeftPod &&
+                           std::abs(deltaLeftPod) <= podMaxDelta(leftPodChangeTime);
+    const bool rightPodOk = rightPodRead && hasPrevRightPod &&
+                            std::abs(deltaRightPod) <= podMaxDelta(rightPodChangeTime);
+    if (leftPodRead && deltaLeftPod != 0.0)
     {
-        verticalChangeTime = currentTime;
+        leftPodChangeTime = currentTime;
     }
-    if (lateralRead && deltaLateral != 0.0)
+    if (rightPodRead && deltaRightPod != 0.0)
     {
-        lateralChangeTime = currentTime;
+        rightPodChangeTime = currentTime;
     }
-    // Warn once per outage; the TRACKWHEEL line below records every tick of it
-    if (!verticalOk && !verticalFallback)
+    // Warn once per outage; the PODS line below records every tick of it
+    if (!leftPodOk && !leftPodFallback)
     {
-        Logger::getInstance()->logWarning(
-            "Vertical tracking wheel unusable (read=%d delta=%f); using drive encoders",
-            verticalRead, deltaVertical);
+        Logger::getInstance()->logWarning("Left tracking pod unusable (read=%d delta=%f)",
+                                          leftPodRead, deltaLeftPod);
     }
-    if (!lateralOk && !lateralFallback)
+    if (!rightPodOk && !rightPodFallback)
     {
-        Logger::getInstance()->logWarning(
-            "Lateral tracking wheel unusable (read=%d delta=%f); assuming no sideslip",
-            lateralRead, deltaLateral);
+        Logger::getInstance()->logWarning("Right tracking pod unusable (read=%d delta=%f)",
+                                          rightPodRead, deltaRightPod);
     }
-    verticalFallback = !verticalOk;
-    lateralFallback = !lateralOk;
-    if (!verticalOk)
+    leftPodFallback = !leftPodOk;
+    rightPodFallback = !rightPodOk;
+
+    static const PodGeometry leftGeometry{Angles::degreesToRadians(Config::LEFT_POD_ANGLE_DEG),
+                                          Config::LEFT_POD_SPIN_OFFSET};
+    static const PodGeometry rightGeometry{Angles::degreesToRadians(Config::RIGHT_POD_ANGLE_DEG),
+                                           Config::RIGHT_POD_SPIN_OFFSET};
+    PodDisplacement pods{0.0, 0.0, false};
+    if (leftPodOk && rightPodOk)
     {
-        deltaVertical = driveForward;
+        pods = solvePods(deltaLeftPod, deltaRightPod, deltaTheta, leftGeometry, rightGeometry);
     }
-    // Raw deltas (nan when unusable) beside the drive-encoder estimate, for
-    // log_analysis.metrics.tracking_wheel_agreement. imu = this tick's raw primary IMU
-    // get_rotation(): degrees, continuous, CW+ as PROS reports it, before the negation
-    // and IMU_HEADING_SCALE above; nan when the read failed (PROS_ERR_F is inf).
+    else if (leftPodOk || rightPodOk)
+    {
+        pods = leftPodOk ? solveOnePod(deltaLeftPod, deltaTheta, leftGeometry)
+                         : solveOnePod(deltaRightPod, deltaTheta, rightGeometry);
+    }
+    // forwardOk: forward came from the pods; sidewaysOk: sideways did too (both pods)
+    const bool forwardOk = pods.ok;
+    const bool sidewaysOk = pods.ok && leftPodOk && rightPodOk;
+    const double deltaForward = forwardOk ? pods.forward : driveForward;
+    const double deltaSideways = sidewaysOk ? pods.sideways : 0.0;
+    forwardTravel += deltaForward;
+    sidewaysTravel += deltaSideways;
+
+    // Raw pod readings and deltas (nan when unusable), then the solved motion on the
+    // TRACKWHEEL line in the old robot's format: vert/dvert = tracking-centre forward
+    // travel / delta, lat/dlat = leftward, vok/lok = whether each came from the pods, so
+    // log_analysis's tracking-wheel metrics read the same quantities on both robots.
+    // imu = this tick's raw primary IMU get_rotation(): degrees, continuous, CW+ as PROS
+    // reports it, before the negation and IMU_HEADING_SCALE above; nan when the read failed.
+    Logger::getInstance()->log("PODS left=%f right=%f dleft=%f dright=%f lok=%d rok=%d",
+                               leftPodRead ? leftPodPos : NAN, rightPodRead ? rightPodPos : NAN,
+                               leftPodOk ? deltaLeftPod : NAN, rightPodOk ? deltaRightPod : NAN,
+                               leftPodOk, rightPodOk);
     Logger::getInstance()->log(
         "TRACKWHEEL vert=%f lat=%f dvert=%f dlat=%f ddrive=%f vok=%d lok=%d imu=%f",
-        verticalRead ? verticalPos : NAN, lateralRead ? lateralPos : NAN,
-        verticalOk ? deltaVertical : NAN, lateralOk ? deltaLateral : NAN,
-        driveForward, verticalOk, lateralOk,
+        forwardTravel, sidewaysTravel,
+        forwardOk ? deltaForward : NAN, sidewaysOk ? deltaSideways : NAN,
+        driveForward, forwardOk, sidewaysOk,
         std::isfinite(imuRotation) ? imuRotation : NAN);
 
     // Update velocities with optional filtering.
@@ -230,13 +253,9 @@ void Odometry::update()
     leftAccel.linear = (leftVelocity.linear - prevLeftVelocity) / deltaTime;
     rightAccel.linear = (rightVelocity.linear - prevRightVelocity) / deltaTime;
 
-    // Arc odometry in the robot frame. The fallbacks above already describe the tracking
-    // centre (the drive average is centred, "no sideslip" is zero), so they skip the
-    // wheel-offset correction by passing zero offsets.
-    const LocalDisplacement local = trackingArc(
-        deltaVertical, lateralOk ? deltaLateral : 0.0, deltaTheta,
-        verticalOk ? Config::VERTICAL_WHEEL_OFFSET : 0.0,
-        lateralOk ? Config::LATERAL_WHEEL_OFFSET : 0.0);
+    // Arc odometry in the robot frame. The pod solve has already taken the spin out, so
+    // the motion describes the tracking centre and needs no wheel-offset correction.
+    const LocalDisplacement local = trackingArc(deltaForward, deltaSideways, deltaTheta, 0.0, 0.0);
 
     // Rotate into the field frame at the arc's mean heading
     const double midTheta = currentPose.theta + deltaTheta / 2.0;
@@ -251,10 +270,10 @@ void Odometry::update()
 
     prevLeftPos = leftPositions;
     prevRightPos = rightPositions;
-    prevVerticalPos = verticalPos;
-    prevLateralPos = lateralPos;
-    hasPrevVertical = verticalRead;
-    hasPrevLateral = lateralRead;
+    prevLeftPodPos = leftPodPos;
+    prevRightPodPos = rightPodPos;
+    hasPrevLeftPod = leftPodRead;
+    hasPrevRightPod = rightPodRead;
     prevTime = lastUpdateTime;
     lastUpdateTime = currentTime;
 }
@@ -377,15 +396,15 @@ void Odometry::disableSensor(const std::string &sensor)
     {
         rightVelocityObserver.reset();
     }
-    else if (sensor == "vertical")
+    else if (sensor == "vertical" || sensor == "left_pod")
     {
-        hasPrevVertical = readTrackingWheel(verticalEncoder, Config::VERTICAL_TRACKING_WHEEL_DIAMETER,
-                                            prevVerticalPos);
+        hasPrevLeftPod = readTrackingWheel(leftPod, Config::LEFT_POD_DIAMETER,
+                                            prevLeftPodPos);
     }
-    else if (sensor == "lateral")
+    else if (sensor == "lateral" || sensor == "right_pod")
     {
-        hasPrevLateral = readTrackingWheel(lateralEncoder, Config::LATERAL_TRACKING_WHEEL_DIAMETER,
-                                           prevLateralPos);
+        hasPrevRightPod = readTrackingWheel(rightPod, Config::RIGHT_POD_DIAMETER,
+                                           prevRightPodPos);
     }
 }
 

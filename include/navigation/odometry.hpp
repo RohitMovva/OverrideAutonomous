@@ -5,6 +5,7 @@
 #include "api.h"
 #include "filters/kalman_2d.hpp"
 #include "navigation/tracking_arc.hpp"
+#include "navigation/pod_solve.hpp"
 #include "filters/heading_filter.hpp"
 #include "filters/velocity_observer.hpp"
 #include "config.hpp"
@@ -18,9 +19,9 @@
 /**
  * @brief Odometry implementation of localization using tracking wheels and IMU
  *
- * Translation comes from a vertical and a lateral tracking wheel, heading from the IMU.
- * The drive motor encoders supply the per-side velocities and stand in for a tracking
- * wheel that stops reading.
+ * Translation comes from two tracking pods at +-45 degrees (Config::*_POD_*, solved in
+ * navigation/pod_solve.hpp), heading from the IMU. The drive motor encoders supply the
+ * per-side velocities and stand in when both pods stop reading.
  *
  * Tracks robot position using advanced filtering techniques including Kalman filtering
  * and sensor fusion. Handles sensor validation, noise reduction, and uncertainty estimates.
@@ -32,8 +33,8 @@ private:
     // Hardware references
     pros::MotorGroup &leftDrive;
     pros::MotorGroup &rightDrive;
-    pros::Rotation &verticalEncoder;
-    pros::Rotation &lateralEncoder;
+    pros::Rotation &leftPod;
+    pros::Rotation &rightPod;
     pros::Imu &imu;
 
     // Filters
@@ -52,7 +53,7 @@ private:
 
     // State variables.
     //
-    // prevLeftPos / prevRightPos / prevVerticalPos / prevLateralPos / prevImuRotation are ABSOLUTE sensor
+    // prevLeftPos / prevRightPos / prevLeftPodPos / prevRightPodPos / prevImuRotation are ABSOLUTE sensor
     // readings from the previous tick, and every delta is taken against them. Nothing is
     // tared inside update().
     //
@@ -66,14 +67,16 @@ private:
     double lastUpdateTime;
     std::vector<double> prevLeftPos;   ///< Absolute per-motor position, inches
     std::vector<double> prevRightPos;  ///< Absolute per-motor position, inches
-    double prevVerticalPos;            ///< Absolute vertical tracking wheel position, inches
-    double prevLateralPos;             ///< Absolute lateral tracking wheel position, inches
-    bool hasPrevVertical;              ///< prevVerticalPos is a real reading (sensor was connected)
-    bool hasPrevLateral;               ///< prevLateralPos is a real reading (sensor was connected)
-    bool verticalFallback;             ///< Last tick replaced the vertical wheel with the drive encoders
-    bool lateralFallback;              ///< Last tick assumed no sideslip in place of the lateral wheel
-    double verticalChangeTime;         ///< When the vertical wheel's reading last changed, seconds
-    double lateralChangeTime;          ///< When the lateral wheel's reading last changed, seconds
+    double prevLeftPodPos;            ///< Absolute left pod position, inches along its rolling direction
+    double prevRightPodPos;           ///< Absolute right pod position, inches along its rolling direction
+    bool hasPrevLeftPod;              ///< prevLeftPodPos is a real reading (sensor was connected)
+    bool hasPrevRightPod;               ///< prevRightPodPos is a real reading (sensor was connected)
+    bool leftPodFallback;             ///< Last tick could not use the left pod
+    bool rightPodFallback;            ///< Last tick could not use the right pod
+    double leftPodChangeTime;         ///< When the left pod's reading last changed, seconds
+    double rightPodChangeTime;        ///< When the right pod's reading last changed, seconds
+    double forwardTravel = 0.0;       ///< Tracking-centre forward travel solved from the pods, inches (TRACKWHEEL vert=)
+    double sidewaysTravel = 0.0;      ///< Tracking-centre leftward travel solved from the pods, inches (TRACKWHEEL lat=)
     double prevImuRotation;            ///< Absolute IMU rotation, degrees (continuous, unwrapped)
     double imuBiasRate = 0.0;          ///< Gyro bias subtracted each tick, raw IMU deg/s; survives reset()
     bool hasPrevSensorReadings;        ///< False until the first post-reset baseline is captured
@@ -140,8 +143,8 @@ public:
      *
      * @param left Left drive motors
      * @param right Right drive motors
-     * @param vertical Vertical (forward/back) tracking wheel rotation sensor
-     * @param lateral Lateral (sideways) tracking wheel rotation sensor
+     * @param vertical Left tracking pod's rotation sensor (the name is the old robot's)
+     * @param lateral Right tracking pod's rotation sensor
      * @param imuSensor IMU sensor
      * @param enable_heading_filter Enable heading filter
      * @param enable_velocity_filters Enable velocity filters

@@ -96,8 +96,8 @@ static bool tareDriveEncodersBlocking(pros::MotorGroup &left, pros::MotorGroup &
 // port reverses that device. PH = port not confirmed. 21 is the radio.
 //
 //   1 right distance    2 back distance     3 lift rotation     4 roller motor
-//   5 left claw motor   6 tower distance    7 lift motor (PH)   8 right claw (PH)
-//   9 clamp dist (PH)  10 left distance    11 intake           12 L 11W
+//   5 left claw motor   6 tower distance    7 clamp dist (PH)   8 right claw (PH)
+//   9 lift motor       10 left distance    11 intake           12 L 11W
 //  13 L 5.5W           14 L 11W            15 left odom pod    16 right odom pod
 //  17 R 11W            18 R 5.5W           19 R 11W            20 IMU
 bool skills = false;
@@ -107,8 +107,8 @@ pros::Controller master(pros::E_CONTROLLER_MASTER);
 pros::MotorGroup left_mg({-12, -13, -14});
 pros::MotorGroup right_mg({17, 18, 19});
 
-/// One 11W, red cartridge, 12T -> 48T into the bottom linkage. Port and direction PLACEHOLDER.
-pros::Motor lift_motor(7, pros::v5::MotorGears::red);
+/// One 11W, red cartridge, 12T -> 48T into the bottom linkage. Direction PLACEHOLDER.
+pros::Motor lift_motor(9, pros::v5::MotorGears::red);
 /// On the six-bar / four-bar joint. Raising the lift must raise the reading (else negate).
 pros::Rotation lift_rotation(3);
 
@@ -125,7 +125,7 @@ pros::MotorGroup claw_rollers({5, -8});
 /// Claw open/close piston. ADI port PLACEHOLDER; Claw::CLOSED_STATE sets which level closes.
 EnhancedDigitalOut claw_piston(2, Claw::CLOSED_STATE);
 /// Sees a piece in the jaws (auto-clamp). Port PLACEHOLDER.
-pros::Distance claw_clamp_sensor(9);
+pros::Distance claw_clamp_sensor(7);
 /// Sees the tower while scoring
 pros::Distance claw_tower_sensor(6);
 
@@ -169,11 +169,15 @@ pros::Imu imu_sensor(20);
 
 Logger *logger = Logger::getInstance();
 
-// Tracking pods: two 2 in wheels at 45 degrees. TEMPORARY: odometry still has the old
-// robot's vertical + lateral wheel model, so until it learns the 45-degree pods the
-// pose in auton is wrong. Driver control does not use it. Directions PLACEHOLDER.
+// Tracking pods: two 2 in omni wheels at +-45 degrees (Config::*_POD_*). Pushing the robot
+// forward must raise both readings; negate a port if one falls. Directions PLACEHOLDER.
 pros::Rotation left_pod(15);
-pros::Rotation right_pod(16); ///< the front one in the CAD top view
+pros::Rotation right_pod(16); ///< the top one in the CAD render
+
+/// Run odometry in driver control and show the pose on the brain screen (LEFT zeroes it),
+/// for the pod checks in config.hpp. Each tick writes a few odometry lines to the log, so
+/// turn it off once the pods are calibrated to keep driver logs small.
+constexpr bool DRIVER_ODOMETRY = true;
 
 /// Measures the IMU's leftover gyro bias whenever the robot sits still, for odometry to
 /// subtract (IMUBIAS lines in the log). See navigation/imu_bias_estimator.hpp.
@@ -473,6 +477,8 @@ void opcontrol()
     claw.set_auton(false);
     left_mg.set_brake_mode_all(MOTOR_BRAKE_COAST);
     right_mg.set_brake_mode_all(MOTOR_BRAKE_COAST);
+    if (DRIVER_ODOMETRY && robot)
+        robot->resetLocalization(Pose(0.0, 0.0, 0.0));
     long long count = 0;
     int intake_state = 0;
     int intake_pressed_dur = 0;
@@ -519,12 +525,24 @@ void opcontrol()
                           roller_mech.is_turning() ? "TURN" : "idle", flipper.is_out() ? "OUT" : "in");
             lcdDebugPrint(4, "pods L %.1f R %.1f deg", left_pod.get_position() / 100.0,
                           right_pod.get_position() / 100.0);
+            if (DRIVER_ODOMETRY && robot)
+            {
+                const Pose p = robot->getCurrentPosition();
+                lcdDebugPrint(7, "pose x %.2f y %.2f th %.1f deg (LEFT zeroes)", p.x, p.y,
+                              p.theta * 180.0 / M_PI);
+            }
             lcdDebugPrint(5, "dist L %d B %d R %d mm", left_distance_sensor.get_distance(),
                           back_distance_sensor.get_distance(), right_distance_sensor.get_distance());
             lcdDebugPrint(6, "Claw %s %s  clamp %d  tower %d mm", Claw::state_name(claw.state()),
                           claw.is_closed() ? "CLOSED" : "OPEN", claw.clamp_mm(), claw.tower_mm());
         }
         ++count;
+        if (DRIVER_ODOMETRY && robot)
+        {
+            if (master.get_digital_new_press(DIGITAL_LEFT))
+                robot->resetLocalization(Pose(0.0, 0.0, 0.0));
+            robot->updateLocalization();
+        }
         left_mg.move(master.get_analog(ANALOG_LEFT_Y));
         right_mg.move(master.get_analog(ANALOG_RIGHT_Y));
 

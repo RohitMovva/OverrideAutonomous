@@ -251,6 +251,20 @@ void Robot::resetPosition(const Pose &position)
     m_localization->setPose(position);
 }
 
+void Robot::resetLocalization(const Pose &position)
+{
+    if (!m_localization)
+        return;
+    m_localization->reset();
+    m_localization->setPose(position);
+}
+
+void Robot::updateLocalization()
+{
+    if (m_localization)
+        m_localization->update();
+}
+
 bool Robot::isInitialized() const
 {
     return (m_leftDrivetrain != nullptr &&

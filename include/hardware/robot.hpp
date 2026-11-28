@@ -216,6 +216,13 @@ public:
      */
     void resetPosition(const Pose &position);
 
+    /// Start odometry over at @p position: re-take the sensor baseline, then set the pose.
+    /// For driver control, where nothing has been updating localization.
+    void resetLocalization(const Pose &position);
+
+    /// One localization tick outside trajectory following (driver control)
+    void updateLocalization();
+
     /**
      * @brief Check if robot systems are properly initialized
      *

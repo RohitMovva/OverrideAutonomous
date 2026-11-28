@@ -34,40 +34,36 @@ namespace Config
     // delivery shortfall is a velocity-loop problem and has to be fixed there.
     constexpr double WHEEL_BASE_WIDTH = 11.35;
 
-    // Tracking wheels (V5 rotation sensors, 1:1 on the wheel). Odometry takes translation
-    // from these and heading from the IMU; the drive encoders still supply the per-side
-    // velocities the controllers use, and stand in for a tracking wheel that stops reading.
+    // Tracking pods (V5 rotation sensors, 1:1 on 2 in omni wheels). Odometry takes
+    // translation from these and heading from the IMU; the drive encoders still supply the
+    // per-side velocities the controllers use, and stand in when both pods stop reading.
     //
-    // Calibrate a diameter by moving the robot a measured distance along the tiles (or
-    // sideways, for the lateral wheel) and scaling it by measured / reported distance.
-    // Vertical: boot 994 (cruise_8ft, ended at rest) read 97.59 in at 2.016 for 94.25 in
-    // tape-measured, so 2.016 * 94.25 / 97.59. The earlier 2.016 came from boot 989, whose
-    // log ended with the chassis still sliding, so the tape included travel the wheel never
-    // logged. Calibrate only from runs that end stopped. The lateral is nominal.
-    constexpr double VERTICAL_TRACKING_WHEEL_DIAMETER = 1.947; ///< Forward/back wheel, inches (nominal 2 in omni)
-    constexpr double LATERAL_TRACKING_WHEEL_DIAMETER = Units::Constants::WHEEL_2_75_INCH; ///< Sideways wheel, inches. TUNE
-    // Signed offsets from the tracking centre (the drive's centre of rotation, the point
-    // the pose, RAMSETE and the distance-sensor offsets all refer to). Measure them with the
-    // suite's spin_w* routes (tests: metrics.tracking_wheel_offsets): in a pure spin each
-    // wheel rolls offset * radians. They move with the pivot, i.e. with the traction wheels.
+    // 2026-11-28 rebuild: two pods at +-45 degrees, each rolling along the diagonal that
+    // passes through the centre of rotation, so a spin in place does not turn them
+    // (navigation/pod_solve.hpp has the solve). The old robot's vertical + lateral wheels
+    // are gone.
     //
-    // Lateral: 2.34-2.39 in over spin_w1..w4 in boot 1001 (double traction), both spin
-    // directions within 0.14 in. The 3.0 in guess it replaced showed every turn as 0.63 in
-    // per radian of sideways motion that did not happen, the goal sat ~0.5 in "ahead" all
-    // through a spin, and RAMSETE drove the robot forward ~4 in per revolution to close it.
-    // Vertical: about +0.1 in once that creep was fixed (boot 1004); left at 0.
-    //
-    // Single traction, 2026-10-09: the front traction pair (3.5 in centre to centre from
-    // the rear pair) was removed, so the drive now pivots on the rear traction wheels,
-    // 1.75 in behind the old pivot. The tracking centre (this point, the pose, RAMSETE and
-    // the distance-sensor offsets in main.cpp) moved with it: 2.37 + 1.75. Boot 1007's
-    // spins on the old value read 4.03-4.58 in and crept ~2.4 in per radian. Confirm with
-    // spin_w2 / spin_w4 on this build. Route nodes placed by contact (goals, loaders) now
-    // refer to a point 1.75 in further back on the robot.
-    constexpr double VERTICAL_WHEEL_OFFSET = 0.0; ///< Vertical wheel's sideways offset, inches, +left
-    constexpr double LATERAL_WHEEL_OFFSET = 4.12; ///< Lateral wheel's fore/aft offset, inches, +forward (sits in front)
+    // Check on the robot, in this order:
+    //  1. Push it straight forward: both pods' readings (brain screen) must RISE. Negate a
+    //     pod's port in main.cpp if it falls.
+    //  2. Push it straight left: the pose's y must rise (right pod rises, left one falls).
+    //     If y falls, swap the two angles' signs.
+    //  3. Calibrate each diameter: push a measured distance straight forward; the pose's x
+    //     should match. Scale both diameters by measured / reported.
+    //  4. Spin in place a few turns: the pose should not wander. If it orbits, measure each
+    //     pod's travel per radian of spin and put it in *_POD_SPIN_OFFSET.
+    // The pods sit at the back corners, so each rolls along the diagonal to the opposite
+    // front corner: the left pod forward-right, the right pod forward-left.
+    constexpr double LEFT_POD_ANGLE_DEG = -45.0; ///< Rolling direction, CCW from forward
+    constexpr double RIGHT_POD_ANGLE_DEG = 45.0; ///< Rolling direction, CCW from forward
+    constexpr double LEFT_POD_DIAMETER = 2.0;     ///< Inches, nominal. TUNE (step 3)
+    constexpr double RIGHT_POD_DIAMETER = 2.0;    ///< Inches, nominal. TUNE (step 3)
+    /// Pod travel (in) per radian of CCW spin; 0 when its rolling line passes through the
+    /// centre of rotation. TUNE (step 4)
+    constexpr double LEFT_POD_SPIN_OFFSET = 0.0;
+    constexpr double RIGHT_POD_SPIN_OFFSET = 0.0;
     /// A rotation sensor can hold one value across ticks and then report all their travel
-    /// at once, so a tracking wheel's implausible-delta gate spans the time since its
+    /// at once, so a pod's implausible-delta gate spans the time since its
     /// reading last changed, capped at this many ticks so a jump after standing still is
     /// still caught. At the default 20 ms data rate every fresh reading at cruise was a
     /// two-tick delta that the one-tick gate rejected (boot 989: pose 69 in, real 116 in).
