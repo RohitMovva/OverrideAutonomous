@@ -41,6 +41,22 @@ namespace
     /// Was matchload at the vertical-stack clamp width. The clamp has one matchload width,
     /// so it is plain matchload now; kept so routes that carry it still run.
     constexpr double LIFT_ACTION_MATCHLOAD_STACK = 4.0;
+    /// Matchload, but the take raises while the claw closes instead of holding
+    /// Lift::CLAW_CLOSE_MS first. One take only (Lift::matchload).
+    constexpr double LIFT_ACTION_MATCHLOAD_FAST = 5.0;
+    /// Matchload with the claw waiting closed: the take raises as soon as the loader
+    /// sees the piece (Lift::set_matchload_claw_closed). Sticks for the re-arm after a
+    /// score until a 2 / 4 / 5 / 8 opens it again.
+    constexpr double LIFT_ACTION_MATCHLOAD_CLOSED = 6.0;
+    /// Open the claw where the lift is, without moving it (Lift::open_claw): drops a held
+    /// piece in PRIMED, undoes a grab / claw-closed wait in MATCHLOAD.
+    constexpr double LIFT_ACTION_OPEN_CLAW = 7.0;
+    /// Matchload with the winch pushed down at full voltage, no floor, until the next lift
+    /// command or a loader take (Lift::push_down): claw open (8) or closed (9). Sets
+    /// set_matchload_claw_closed like 2 / 6, and sticks: the return after a score pushes
+    /// down again, until a -1 / 2 / 4 / 5 / 6.
+    constexpr double LIFT_ACTION_PUSH_DOWN = 8.0;
+    constexpr double LIFT_ACTION_PUSH_DOWN_CLOSED = 9.0;
 
     /// intake_lift codes. 0 is no command rather than "down": every point carries every
     /// slot, so a 0-means-down would drop a raised intake at the next action point.
@@ -55,7 +71,7 @@ namespace
     /// wait_lift code. 0 is no wait.
     constexpr double LIFT_WAIT_ON = 1.0;
     /// Longest a wait_lift hold lasts before the route moves on regardless, so a jammed
-    /// lift cannot eat the rest of auton. Matches Lift::HEIGHT_TIMEOUT_MS.
+    /// lift cannot eat the rest of auton. At least Lift::HEIGHT_TIMEOUT_MS.
     constexpr uint32_t LIFT_WAIT_TIMEOUT_MS = 4000;
 
     /// Robot::m_pendingResets bits
@@ -493,11 +509,32 @@ void Robot::processAction(const ActionPoint &ap)
         else if (is(lift_state, LIFT_ACTION_MATCHLOAD) ||
                  is(lift_state, LIFT_ACTION_MATCHLOAD_STACK))
         {
+            m_lift->set_matchload_claw_closed(false);
             m_lift->matchload();
+        }
+        else if (is(lift_state, LIFT_ACTION_MATCHLOAD_FAST))
+        {
+            m_lift->set_matchload_claw_closed(false);
+            m_lift->matchload(true);
+        }
+        else if (is(lift_state, LIFT_ACTION_MATCHLOAD_CLOSED))
+        {
+            m_lift->set_matchload_claw_closed(true);
+            m_lift->matchload();
+        }
+        else if (is(lift_state, LIFT_ACTION_PUSH_DOWN) ||
+                 is(lift_state, LIFT_ACTION_PUSH_DOWN_CLOSED))
+        {
+            m_lift->set_matchload_claw_closed(is(lift_state, LIFT_ACTION_PUSH_DOWN_CLOSED));
+            m_lift->push_down();
         }
         else if (is(lift_state, LIFT_ACTION_GRAB))
         {
             m_lift->grab();
+        }
+        else if (is(lift_state, LIFT_ACTION_OPEN_CLAW))
+        {
+            m_lift->open_claw();
         }
         else
         {
@@ -805,6 +842,12 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
 
         if (m_lift)
         {
+            // Lets a take while driving into a piece close ahead of it
+            if (m_localization)
+            {
+                m_lift->set_drive_speed(0.5 * (m_localization->getLeftVelocity().linear +
+                                               m_localization->getRightVelocity().linear));
+            }
             m_lift->update();
         }
 
@@ -944,7 +987,9 @@ bool Robot::liftSettled() const
 
 bool Robot::liftWaitDone() const
 {
-    return !m_lift || m_lift->is_settled() || m_lift->score_released();
+    // A push down never settles (it keeps pulling until the next command): done once down
+    return !m_lift || m_lift->is_settled() || m_lift->score_released() ||
+           m_lift->push_down_reached();
 }
 
 bool Robot::waitForLift(uint32_t timeout_ms)

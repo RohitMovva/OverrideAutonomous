@@ -359,6 +359,10 @@ void autonomous()
     // shift the PTO itself since no driver is running the intake to do it.
     roller_mech.set_enabled(false);
     roller_mech.set_shifts_pto(true);
+    // Routes load at the default pose, even after a driver-control run moved it
+    lift.set_matchload_height(Lift::MATCHLOAD_HEIGHT_DEG);
+    lift.set_matchload_prime_height(Lift::MATCHLOAD_PRIME_HEIGHT_DEG);
+    lift.set_matchload_claw_closed(false);
 
     if (program_type == "autonomous")
     {
@@ -403,6 +407,13 @@ void opcontrol()
     // Driver control: always armed, but never shifts the PTO (autonomous changes both)
     roller_mech.set_enabled(true);
     roller_mech.set_shifts_pto(false);
+    // Start driver control with the lift claw closed rather than open and waiting on
+    // the loader; L1, L2 or B releases it (Lift::grab)
+    lift.grab();
+    // Driver control's own matchload pose (B, scoring and L2 all stop at it) and the
+    // height a taken piece is raised to
+    lift.set_matchload_height(Lift::DRIVER_MATCHLOAD_HEIGHT_DEG);
+    lift.set_matchload_prime_height(Lift::DRIVER_MATCHLOAD_PRIME_HEIGHT_DEG);
     left_mg.set_brake_mode_all(MOTOR_BRAKE_COAST);
     right_mg.set_brake_mode_all(MOTOR_BRAKE_COAST);
     long long count = 0;
@@ -486,7 +497,7 @@ void opcontrol()
         if (master.get_digital_new_press(DIGITAL_R2))
             intake.raise_lift();
 
-        // ------------- LIFT: L1 hold = up, L2 hold = down, Y = score macro -------------
+        // -- LIFT: L1 hold = up, L2 hold = down, Y = score, B = matchload, A = ML claw --
         if (master.get_digital(DIGITAL_L1))
             lift.move_up();
         if (master.get_digital(DIGITAL_L2))
@@ -495,6 +506,18 @@ void opcontrol()
             lift.score();
         if (master.get_digital_new_press(DIGITAL_B))
             lift.matchload();
+
+        // A: in the matchload pose, toggles whether it waits with the claw open (close on
+        // the piece, then raise) or closed (raise as soon as the loader sees the piece);
+        // holding a piece (PRIMED), opens / closes the claw itself
+        if (master.get_digital_new_press(DIGITAL_A))
+        {
+            lift.toggle_claw();
+            if (lift.mode() == Lift::Mode::MATCHLOAD)
+                master.print(0, 0, "ML claw %-7s", lift.matchload_claw_closed() ? "CLOSED" : "OPEN");
+            else if (lift.mode() == Lift::Mode::PRIMED)
+                master.print(0, 0, "Claw %-10s", lift.is_primed_claw_open() ? "OPEN" : "CLOSED");
+        }
 
         if (master.get_digital_new_press(DIGITAL_DOWN))
             sticks.toggle();
