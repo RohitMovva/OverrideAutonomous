@@ -70,6 +70,12 @@ private:
     uint32_t m_retryStartMs[3] = {0, 0, 0};
     /// Last sample followTrajectory() drove to; the hold keeps driving to it at rest
     std::optional<TrajectoryPoint> m_lastTrajectoryPoint;
+    /// DRIVECTL idx: 0-based index of the sample being driven to, counting samples only
+    /// (action rows take no planner time), so idx * 10 ms is its time on the plan. The
+    /// wait_lift hold repeats the index of the sample it holds at.
+    uint32_t m_sampleIndex = 0;
+    /// DRIVECTL row: rows (samples and action rows) read from the trajectory so far
+    uint32_t m_rowIndex = 0;
 
 
     Intake *m_intake;         ///< Intake class w/ color sorting
@@ -82,8 +88,10 @@ private:
     /**
      * @brief Process a trajectory point from the trajectory
      * @param tp Trajectory point containing kinematic data
+     * @param hold True when the wait_lift hold drives to the held sample at rest
+     *             (logged as hold=1 on the DRIVECTL line)
      */
-    void processTrajectory(const TrajectoryPoint &tp);
+    void processTrajectory(const TrajectoryPoint &tp, bool hold = false);
 
     /**
      * @brief Process an action point from the trajectory

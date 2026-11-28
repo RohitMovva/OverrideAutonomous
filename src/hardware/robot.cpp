@@ -3,6 +3,7 @@
 #include "utilities/math/units.hpp"
 #include "utilities/math/angle.hpp"
 #include "navigation/distance_reset_odometry.hpp"
+#include "utilities/build_stamp.hpp"
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -298,7 +299,7 @@ void Robot::logDriveHealth(const char *context)
         fmtVal(tc, sizeof(tc), pros::battery::get_temperature(), "%.0f"));
 }
 
-void Robot::processTrajectory(const TrajectoryPoint &tp)
+void Robot::processTrajectory(const TrajectoryPoint &tp, bool hold)
 {
     // Process trajectory
     Pose current_pose = m_localization->getPose();
@@ -363,11 +364,26 @@ void Robot::processTrajectory(const TrajectoryPoint &tp)
     }
 
     // Sometimes robot needs to apply some constant force when stopped (e.g. sitting in a matchloader last year, might be useful this year)
-    if (m_min_voltage != 0)
+    const bool overridden = m_min_voltage != 0;
+    if (overridden)
     {
         voltages.left = static_cast<int>(wheel_velocities[0]);
         voltages.right = static_cast<int>(wheel_velocities[1]);
     }
+    // What the controller's command was made of, one line per tick, in ±127 motor units
+    // (DrivetrainController::Terms): idx = sample index (row = rows read, so row - idx
+    // grows by one per action row), hold = wait_lift hold tick, ff/fb = feedforward and
+    // PID feedback per wheel, i = the integral share of fb (fb - i is P + D), aff = scrub
+    // feedforward (left -aff, right +aff), dem = demand before desaturation (may pass
+    // ±127; Voltages below is it after desaturation), ovr = 1 when m_min_voltage replaced
+    // the controller's output. tests/log_analysis/parser.py reads this; keep it in step.
+    const DrivetrainController::Terms &terms = m_driveController->lastTerms();
+    Logger::getInstance()->log(
+        "DRIVECTL idx=%u row=%u hold=%d ffL=%.2f ffR=%.2f fbL=%.2f fbR=%.2f iL=%.2f iR=%.2f "
+        "aff=%.2f demL=%.2f demR=%.2f ovr=%d",
+        static_cast<unsigned>(m_sampleIndex), static_cast<unsigned>(m_rowIndex), hold ? 1 : 0,
+        terms.ffLeft, terms.ffRight, terms.fbLeft, terms.fbRight, terms.iLeft, terms.iRight,
+        terms.angularFF, terms.demandLeft, terms.demandRight, overridden ? 1 : 0);
     Logger::getInstance()->log("Voltages: %d %d", voltages.left, voltages.right);
 
     // Apply voltages to motors
@@ -661,7 +677,7 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
     Logger::getInstance()->log(
         "Build config: wheelBase=%.3f wheelDia=%.3f kS=%.3f kV=%.3f kA=%.3f "
         "kADec=%.3f kP=%.3f kI=%.3f kD=%.3f kSAng=%.3f kVAng=%.3f "
-        "ramseteB=%.3f ramseteZeta=%.3f maxWheelVel=%.3f tractionWheels=%d",
+        "ramseteB=%.3f ramseteZeta=%.3f maxWheelVel=%.3f tractionWheels=%d imuScale=%.6f",
         Config::WHEEL_BASE_WIDTH, Config::WHEEL_DIAMETER,
         m_driveController->getKS(), m_driveController->getKV(),
         m_driveController->getKA(), m_driveController->getKADecel(),
@@ -669,7 +685,10 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
         m_driveController->getKI(), m_driveController->getKD(),
         m_driveController->getKSAngular(), m_driveController->getKVAngular(),
         m_ramseteController->getB(), m_ramseteController->getZeta(),
-        Config::MAX_WHEEL_VELOCITY, Config::TRACTION_WHEELS_PER_SIDE);
+        Config::MAX_WHEEL_VELOCITY, Config::TRACTION_WHEELS_PER_SIDE,
+        Config::IMU_HEADING_SCALE);
+    // The build stamp beside the constants, so every run says which binary drove it
+    logBuildStamp();
     if (trajectory.empty())
     {
         Logger::getInstance()->logError("Trajectory is empty, cannot follow");
@@ -682,6 +701,9 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
     m_pendingResets = 0;
     m_retryResets = 0;
     m_lastTrajectoryPoint.reset();
+    m_sampleIndex = 0;
+    m_rowIndex = 0;
+    uint32_t samples_read = 0; ///< samples consumed so far; the next one's DRIVECTL idx
 
     Logger::getInstance()->log("Following trajectory with %s localization",
                                m_localization->getTypeName().c_str());
@@ -749,11 +771,19 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
 
     bool odom_holding = false;
     uint32_t odom_hold_start_ms = 0;
+    bool stopped_by_driver = false;
 
     while (trajectory.hasNext())
     {
         // Logger::getInstance()->log("Processing trajectory point %zu", trajectory_index);
         if (m_controller->get_digital(DIGITAL_X)){
+            // Its own line, not "completed": the log must tell a driver abort from a
+            // finished route (and from a field disable, which kills this task outright
+            // and is marked by main.cpp's COMPSTATE line instead).
+            Logger::getInstance()->logWarning(
+                "Trajectory following stopped: controller X pressed after %u samples (%u rows)",
+                static_cast<unsigned>(samples_read), static_cast<unsigned>(trajectory_index));
+            stopped_by_driver = true;
             stopTrajectory();
             trajectory.reset();
             break;
@@ -836,7 +866,7 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
                     TrajectoryPoint hold = *m_lastTrajectoryPoint;
                     hold.linear_vel = hold.angular_vel = 0.0;
                     hold.linear_accel = hold.angular_accel = 0.0;
-                    this->processTrajectory(hold);
+                    this->processTrajectory(hold, true);
                 }
                 pros::Task::delay_until(&loop_start_time, Config::DT);
                 continue;
@@ -852,8 +882,10 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
         {
             const DataPoint *point = trajectory.getNext();
             trajectory_index++;
+            m_rowIndex = static_cast<uint32_t>(trajectory_index);
             if (const auto *sample = std::get_if<TrajectoryPoint>(point))
             {
+                m_sampleIndex = samples_read++;
                 this->processTrajectory(*sample);
                 m_lastTrajectoryPoint = *sample;
                 break;
@@ -876,7 +908,11 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
 
     m_isFollowingTrajectory = false;
 
-    Logger::getInstance()->log("Trajectory following completed");
+    if (!stopped_by_driver)
+    {
+        Logger::getInstance()->log("Trajectory following completed");
+    }
+    // true either way, as before: followTrajectories() goes on to the next segment
     return true; // Indicate that trajectory following completed successfully
 }
 

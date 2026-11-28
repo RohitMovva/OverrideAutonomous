@@ -2,6 +2,7 @@
 #include <malloc.h>  // mallinfo() — heap-usage diagnostics (temporary)
 #include <array>
 #include <cmath>
+#include "utilities/build_stamp.hpp"
 
 // LLEMU debug lines. Any task may format them; only LVGL's own task draws them.
 // PROS builds LVGL with LV_OS_NONE, so lv_lock() is a no-op and llemu's lcd_print
@@ -175,6 +176,28 @@ RouteSelector route_selector(trajectory);
 std::vector<std::string> routes;
 std::vector<Trajectory> trajectories;
 
+/**
+ * Log a COMPSTATE line on entry to a competition mode, so a log shows why a run ended.
+ *
+ * PROS ends autonomous by deleting its task when field control or the competition
+ * switch disables the robot (or switches to driver control), so followTrajectory()
+ * never gets to log anything: a run with no "Trajectory following completed" followed by
+ * "COMPSTATE disabled" was cut by the field, one followed by nothing at all lost power or
+ * crashed. Format (tests/log_analysis/parser.py reads it; keep the two in step):
+ *   COMPSTATE <mode> status=<bits> connected=<0/1> auton=<0/1> disabled=<0/1> field=<0/1>
+ * status is pros::competition::get_status() (COMPETITION_DISABLED 1, AUTONOMOUS 2,
+ * CONNECTED 4, SYSTEM 8 = field control rather than a switch); the flags decode it.
+ */
+static void logCompState(const char *mode)
+{
+    const unsigned status = pros::competition::get_status();
+    logger->log("COMPSTATE %s status=%u connected=%d auton=%d disabled=%d field=%d", mode,
+                status, (status & COMPETITION_CONNECTED) ? 1 : 0,
+                (status & COMPETITION_AUTONOMOUS) ? 1 : 0,
+                (status & COMPETITION_DISABLED) ? 1 : 0,
+                (status & COMPETITION_SYSTEM) ? 1 : 0);
+}
+
 RamseteController *ramsete_controller;
 DrivetrainController *drive_controller;
 
@@ -194,6 +217,8 @@ void initialize()
     // memory hypothesis). Higher usedHeap = more allocated.
     logger->log("=== INITIALIZE START (diagnostic build) === usedHeap=%d",
                 mallinfo().uordblks);
+    // Which binary this is: the link-time stamp, flushed with the next checkpoint
+    logBuildStamp();
 
     pros::lcd::initialize();
     lv_timer_create(lcdDebugTick, 100, nullptr);
@@ -285,6 +310,7 @@ void initialize()
  * the robot is enabled, this task will exit.
  */
 void disabled() {
+    logCompState("disabled");
     lift.stop();
     intake.set_state(0);
     intake.lower_lift();
@@ -292,6 +318,10 @@ void disabled() {
     imu_bias.resume();
     // Back to the route picker between runs (opcontrol hides it).
     route_selector.show();
+    // The autonomous task was just deleted with its last ticks still queued: put them and
+    // the COMPSTATE line on the card now, in case the robot is switched off next.
+    // Bounded (~500 ms) and never under an SdLock here.
+    logger->flush();
 }
 
 /**
@@ -305,6 +335,7 @@ void disabled() {
  */
 void competition_initialize()
 {
+    logCompState("competition_initialize");
     route_selector.show();
 }
 
@@ -321,6 +352,7 @@ void competition_initialize()
  */
 void autonomous()
 {
+    logCompState("autonomous");
     logger->log("Program type: %s", program_type.c_str());
 
     // The roller only runs where the route enables it (action slot `roller`), and may
@@ -364,6 +396,7 @@ void autonomous()
  */
 void opcontrol()
 {
+    logCompState("opcontrol");
     double drivetrain_slow = 0.5;
     // Uncover the LLEMU debug lines the loop below prints to.
     route_selector.hide();

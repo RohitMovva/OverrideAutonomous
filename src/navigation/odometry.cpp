@@ -198,12 +198,15 @@ void Odometry::update()
         deltaVertical = driveForward;
     }
     // Raw deltas (nan when unusable) beside the drive-encoder estimate, for
-    // log_analysis.metrics.tracking_wheel_agreement.
+    // log_analysis.metrics.tracking_wheel_agreement. imu = this tick's raw primary IMU
+    // get_rotation(): degrees, continuous, CW+ as PROS reports it, before the negation
+    // and IMU_HEADING_SCALE above; nan when the read failed (PROS_ERR_F is inf).
     Logger::getInstance()->log(
-        "TRACKWHEEL vert=%f lat=%f dvert=%f dlat=%f ddrive=%f vok=%d lok=%d",
+        "TRACKWHEEL vert=%f lat=%f dvert=%f dlat=%f ddrive=%f vok=%d lok=%d imu=%f",
         verticalRead ? verticalPos : NAN, lateralRead ? lateralPos : NAN,
         verticalOk ? deltaVertical : NAN, lateralOk ? deltaLateral : NAN,
-        driveForward, verticalOk, lateralOk);
+        driveForward, verticalOk, lateralOk,
+        std::isfinite(imuRotation) ? imuRotation : NAN);
 
     // Update velocities with optional filtering.
     const double prevLeftVelocity = leftVelocity.linear;

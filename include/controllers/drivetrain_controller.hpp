@@ -7,6 +7,32 @@
 #include <cmath>
 
 /**
+ * @brief The terms behind the last DrivetrainController::calculateVoltages() result, for
+ *        the DRIVECTL log line (Robot::processTrajectory). All in ±127 motor units, like
+ *        the voltages.
+ *
+ * Filled on every call, so it always describes the latest command; reading it never
+ * changes the controller. Kept as plain data so the controller does not log itself.
+ * demandLeft = ffLeft + fbLeft - angularFF and demandRight = ffRight + fbRight +
+ * angularFF exactly; the applied voltages are these after desaturation to ±127 and
+ * truncation to int. At namespace scope (DrivetrainController::Terms names it) so its
+ * default member initializers never meet GCC's nested-class NSDMI restriction.
+ */
+struct DrivetrainTerms {
+    double ffLeft = 0.0;       ///< kS/kV/kA feedforward, left wheel
+    double ffRight = 0.0;      ///< kS/kV/kA feedforward, right wheel
+    double fbLeft = 0.0;       ///< PID feedback (P + I + D), left wheel
+    double fbRight = 0.0;      ///< PID feedback (P + I + D), right wheel
+    /// Integral share of fbLeft (kI * integral) as used this tick. A wheel saturated
+    /// the way its error pushes has its stored integral rolled back afterwards.
+    double iLeft = 0.0;
+    double iRight = 0.0;       ///< Integral share of fbRight, as iLeft
+    double angularFF = 0.0;    ///< Scrub feedforward: subtracted from left, added to right
+    double demandLeft = 0.0;   ///< Left demand before desaturation (may exceed ±127)
+    double demandRight = 0.0;  ///< Right demand before desaturation (may exceed ±127)
+};
+
+/**
  * @brief Controller for differential drivetrain motor outputs
  * 
  * Implements feedforward and PID feedback control for velocity control
@@ -22,6 +48,9 @@ public:
         int left;   ///< Left motor voltage (-127 to 127)
         int right;  ///< Right motor voltage (-127 to 127)
     };
+
+    /// What one command was made of (see DrivetrainTerms); lastTerms() returns it
+    using Terms = DrivetrainTerms;
 
     /**
      * @brief Construct a new Drivetrain Controller
@@ -86,6 +115,9 @@ public:
      */
     void reset();
 
+    /// Terms behind the last calculateVoltages() call (all zero before the first one)
+    const Terms &lastTerms() const { return terms; }
+
 private:
     // Feedforward constants
     const double kS;       ///< Static friction compensation (motor units)
@@ -108,6 +140,7 @@ private:
     double leftIntegralError;
     double rightIntegralError;
     uint32_t prevTime;
+    Terms terms;  ///< What the last calculateVoltages() was made of (lastTerms())
 
     // Robot constants
     static constexpr int MOTOR_VOLTAGE_LIMIT = 127;      ///< V5 motor command range (±127)

@@ -16,6 +16,10 @@ TrajectoryPoint emits (see Robot::processTrajectory):
     Voltages: <left> <right>
 Some logs additionally contain odometry / feedforward internals
 (Ramsete Output, MP Output, Left Feedforward, Velocity/Acceleration, ...).
+Firmware from 2026-11-11 adds a DRIVECTL line per tick (controller terms and the
+trajectory sample index), imu= on TRACKWHEEL, BUILD (link stamp) at boot and per run,
+and COMPSTATE on every competition-mode entry, from which each run's end_reason comes
+(see the format strings beside _PATTERNS and tests/README.md).
 
 The parser groups those lines into ControlTick records anchored on the
 "Pose:" line, and collects action points, distance resets, and warnings.
@@ -83,12 +87,35 @@ class ControlTick:
     # inches, dvert/dlat this tick's deltas (nan when unusable), ddrive the drive-encoder
     # forward delta, vok/lok 1 when the wheel was used. Absent from older logs.
     tracking_wheel: dict[str, float] | None = None
+    # Raw primary IMU get_rotation() this tick (TRACKWHEEL "imu=", firmware from
+    # 2026-11-11): degrees, continuous, CW+ as PROS reports it, before the odometry's
+    # negation and IMU_HEADING_SCALE. nan when the read failed. Deliberately NOT in
+    # numeric_fields(): a failed IMU read is logged as nan by design (the odometry holds
+    # its heading that tick and warns), so it is not a NaN reaching the controller.
+    imu_rotation: float | None = None
+    # DRIVECTL line (Robot::processTrajectory, firmware from 2026-11-11), the controller's
+    # terms in ±127 motor units. ff_left/ff_right/fb_left/fb_right above are filled from it
+    # too. sample_index: 0-based sample being driven to (action rows not counted);
+    # sample_row: trajectory rows read so far; hold: 1 on a wait_lift hold tick;
+    # int_left/int_right: the integral share of fb (kI * integral); ang_ff: scrub
+    # feedforward (left -, right +); demand_left/right: before desaturation;
+    # ctl_override: 1 when m_min_voltage replaced the controller's output.
+    sample_index: int | None = None
+    sample_row: int | None = None
+    hold: int | None = None
+    int_left: float | None = None
+    int_right: float | None = None
+    ang_ff: float | None = None
+    demand_left: float | None = None
+    demand_right: float | None = None
+    ctl_override: int | None = None
 
     def numeric_fields(self):
         for name in ("left_vel_setpoint", "left_vel_actual",
                      "right_vel_setpoint", "right_vel_actual",
                      "ramsete_v", "ramsete_w", "mp_v", "mp_w",
-                     "ff_left", "ff_right", "fb_left", "fb_right"):
+                     "ff_left", "ff_right", "fb_left", "fb_right",
+                     "int_left", "int_right", "ang_ff", "demand_left", "demand_right"):
             v = getattr(self, name)
             if v is not None:
                 yield name, v
@@ -130,6 +157,37 @@ class Run:
     warnings: list[tuple[float, str]] = field(default_factory=list)
     errors: list[tuple[float, str]] = field(default_factory=list)
     completed: bool = False
+    # Firmware build that drove the run: the BUILD line logged beside "Build config:"
+    # (firmware from 2026-11-11). build_stamp is _PROS_COMPILE_TIMESTAMP ("Nov 11 2026
+    # 14:03:22"), build_epoch _PROS_COMPILE_TIMESTAMP_INT. None for older logs.
+    build_stamp: str | None = None
+    build_epoch: int | None = None
+    # Gyro bias odometry subtracted this run: the "IMUBIAS run" line logged just before
+    # "Initial pose" (firmware from 2026-11-11, ImuBiasEstimator). Keys rate, window, n,
+    # fit (numbers; rate/fit in raw IMU deg/s, CW+, window in ms) and src
+    # ("measured" | "previous" | "none"), why. None for older logs (no bias subtracted).
+    imu_bias: dict | None = None
+    # wait_lift holds: (t_start, t_end or None if the log ends inside one), from the
+    # "wait_lift: holding" line to "wait_lift done" / "wait_lift TIMED OUT".
+    lift_waits: list[tuple[float, float | None]] = field(default_factory=list)
+    # Controller X abort: time of "Trajectory following stopped:" (firmware from
+    # 2026-11-11; older firmware logged "completed" after an X abort too).
+    stopped_t: float | None = None
+    # How the run ended (set by _assign_end_reasons; parser.end_summary words it): "completed", "stopped" (controller X),
+    # "disabled" / "opcontrol" / other COMPSTATE mode (the competition state changed with
+    # the route unfinished: PROS deleted the autonomous task), "log_end" (no completion
+    # and no state line before the log ends: power loss, crash or an unflushed buffer),
+    # or None when the firmware logs no COMPSTATE lines and the run did not complete.
+    end_reason: str | None = None
+    end_t: float | None = None           # log time of the line that decided end_reason
+
+
+@dataclass
+class CompState:
+    """A COMPSTATE line: main.cpp entered a competition mode (firmware from 2026-11-11)."""
+    t: float
+    mode: str            # competition_initialize | disabled | autonomous | opcontrol
+    fields: dict[str, float] = field(default_factory=dict)   # status, connected, auton, ...
 
 
 @dataclass
@@ -139,6 +197,39 @@ class Session:
     runs: list[Run] = field(default_factory=list)
     warnings: list[tuple[float, str]] = field(default_factory=list)
     errors: list[tuple[float, str]] = field(default_factory=list)
+    build_stamp: str | None = None       # BUILD line from initialize() (see Run)
+    build_epoch: int | None = None
+    comp_states: list[CompState] = field(default_factory=list)
+    # "IMUBIAS still" lines: (t, rate deg/s, window ms), once a second while the robot sat
+    # still after IMU calibration; the boot's drift measurement even with no run
+    imu_bias_still: list[tuple[float, float, float]] = field(default_factory=list)
+
+
+# Firmware format strings the patterns below read, copied from the C++ (a test,
+# tests/test_drivectl.py, renders the C++ strings from the source files and checks these
+# patterns accept them, so the two cannot drift silently):
+#   include/utilities/build_stamp.hpp  logBuildStamp():
+#       "BUILD epoch=%d stamp=%s"
+#   src/main.cpp  logCompState():
+#       "COMPSTATE %s status=%u connected=%d auton=%d disabled=%d field=%d"
+#   src/hardware/robot.cpp  Robot::processTrajectory():
+#       "DRIVECTL idx=%u row=%u hold=%d ffL=%.2f ffR=%.2f fbL=%.2f fbR=%.2f iL=%.2f iR=%.2f "
+#       "aff=%.2f demL=%.2f demR=%.2f ovr=%d"
+#   src/navigation/odometry.cpp  Odometry::update():
+#       "TRACKWHEEL vert=%f lat=%f dvert=%f dlat=%f ddrive=%f vok=%d lok=%d imu=%f"
+#       (imu= added 2026-11-11; read through the TRACKWHEEL key=value pattern)
+#   src/navigation/imu_bias_estimator.cpp:
+#       "IMUBIAS still rate=%.4f window=%u n=%d"
+#       "IMUBIAS run rate=%.4f window=%u n=%d fit=%.4f src=%s why=%s"
+#: DRIVECTL key -> ControlTick attribute (and the parse: int or float)
+DRIVECTL_FIELDS = {
+    "idx": ("sample_index", int), "row": ("sample_row", int), "hold": ("hold", int),
+    "ffL": ("ff_left", float), "ffR": ("ff_right", float),
+    "fbL": ("fb_left", float), "fbR": ("fb_right", float),
+    "iL": ("int_left", float), "iR": ("int_right", float), "aff": ("ang_ff", float),
+    "demL": ("demand_left", float), "demR": ("demand_right", float),
+    "ovr": ("ctl_override", int),
+}
 
 
 _PATTERNS = {
@@ -162,8 +253,14 @@ _PATTERNS = {
     "positions_r": re.compile(rf"^Right Positions: ((?:{FLOAT}[ ]?)+)$"),
     "cum_pos": re.compile(rf"^Left: ({FLOAT}), Right: ({FLOAT})$"),
     "build_config": re.compile(r"^Build config: (.*)$"),
+    "imu_bias": re.compile(r"^IMUBIAS (still|run) (.*)$"),
     "route_loaded": re.compile(r"trajectory '([^']*)' loaded"),
     "trackwheel": re.compile(r"^TRACKWHEEL (.*)$"),
+    "drivectl": re.compile(r"^DRIVECTL (.*)$"),
+    "build": re.compile(r"^BUILD epoch=(-?\d+) stamp=(.*)$"),
+    "compstate": re.compile(r"^COMPSTATE (\w+)(.*)$"),
+    "lift_wait_start": re.compile(r"^wait_lift: holding for the lift"),
+    "lift_wait_end": re.compile(r"^wait_lift (?:done after|TIMED OUT after)"),
     "distread": re.compile(r"^DISTREAD front=(-?\d+) back=(-?\d+) left=(-?\d+) right=(-?\d+)$"),
     "reset_result": re.compile(
         rf"^resettingX: (\d), wallSign: {FLOAT}, wallToCenter: {FLOAT}, correction: ({FLOAT})$"),
@@ -180,7 +277,9 @@ def parse_log(path: str | Path) -> list[Session]:
     tick: ControlTick | None = None
     pending_reset = False
     pending_build: dict = {}
+    pending_imu_bias: dict | None = None
     pending_route: str | None = None
+    pending_stamp: tuple[int, str] | None = None
     # Odometry logs its lines (IMU Heading, Heading, positions, Delta theta)
     # BEFORE processTrajectory logs Pose for the same iteration, so buffer them
     # and attach to the tick the next Pose line creates.
@@ -200,9 +299,20 @@ def parse_log(path: str | Path) -> list[Session]:
             if pm:
                 pending_route = pm.group(1)
                 continue
+            # Also before the session check: initialize() logs one before "Robot
+            # initialized"; followTrajectory() logs another beside "Build config:".
+            if msg.startswith("BUILD "):
+                pm = _PATTERNS["build"].match(msg)
+                if pm:
+                    pending_stamp = (int(pm.group(1)), pm.group(2).strip())
+                    if session is not None and session.build_stamp is None:
+                        session.build_epoch, session.build_stamp = pending_stamp
+                    continue
 
             if msg == "Robot initialized":
                 session = Session(t_start=t)
+                if pending_stamp is not None:
+                    session.build_epoch, session.build_stamp = pending_stamp
                 sessions.append(session)
                 run = None
                 tick = None
@@ -210,15 +320,44 @@ def parse_log(path: str | Path) -> list[Session]:
             if session is None:
                 continue
 
+            if msg.startswith("COMPSTATE "):
+                pm = _PATTERNS["compstate"].match(msg)
+                if pm:
+                    session.comp_states.append(CompState(
+                        t, pm.group(1),
+                        {k: parse_float(v) for k, v in _KV_PAIR.findall(pm.group(2))}))
+                    continue
+
+            if msg.startswith("IMUBIAS "):
+                pm = _PATTERNS["imu_bias"].match(msg)
+                if pm:
+                    kv = {k: parse_float(v) for k, v in _KV_PAIR.findall(pm.group(2))}
+                    if pm.group(1) == "still":
+                        session.imu_bias_still.append(
+                            (t, kv.get("rate", math.nan), kv.get("window", math.nan)))
+                    else:
+                        # Logged before "Initial pose": held for the Run made there
+                        pending_imu_bias = kv
+                        for key in ("src", "why"):
+                            km = re.search(rf"\b{key}=(\S+)", pm.group(2))
+                            if km:
+                                pending_imu_bias[key] = km.group(1)
+                    continue
+
             if level == "WARNING":
                 (run.warnings if run else session.warnings).append((t, msg))
                 # The one gate after the "resettingX:" line
                 if run and run.resets and msg.startswith("Distance reset rejected:") \
                         and "correction" in msg:
                     run.resets[-1].applied = False
+                if run and msg.startswith("Trajectory following stopped:"):
+                    run.stopped_t = t
                 continue
             if level == "ERROR":
                 (run.errors if run else session.errors).append((t, msg))
+                if run and run.lift_waits and run.lift_waits[-1][1] is None \
+                        and _PATTERNS["lift_wait_end"].match(msg):
+                    run.lift_waits[-1] = (run.lift_waits[-1][0], t)
                 continue
 
             # Logged just before "Initial pose", i.e. before the Run exists.
@@ -235,6 +374,9 @@ def parse_log(path: str | Path) -> list[Session]:
                           initial_pose=tuple(parse_float(x) for x in pm.groups()),
                           build_config=dict(pending_build),
                           route=pending_route)
+                if pending_stamp is not None:
+                    run.build_epoch, run.build_stamp = pending_stamp
+                run.imu_bias, pending_imu_bias = pending_imu_bias, None
                 session.runs.append(run)
                 tick = None
                 pending_odo = {}
@@ -250,7 +392,17 @@ def parse_log(path: str | Path) -> list[Session]:
 
             if msg == "Trajectory following completed":
                 run.completed = True
+                run.end_t = t
                 continue
+
+            if msg.startswith("wait_lift"):
+                if _PATTERNS["lift_wait_start"].match(msg):
+                    run.lift_waits.append((t, None))
+                    continue
+                if run.lift_waits and run.lift_waits[-1][1] is None \
+                        and _PATTERNS["lift_wait_end"].match(msg):
+                    run.lift_waits[-1] = (run.lift_waits[-1][0], t)
+                    continue
 
             # Odometry-phase lines: buffer for the upcoming tick
             pm = _PATTERNS["distread"].match(msg)
@@ -260,8 +412,10 @@ def parse_log(path: str | Path) -> list[Session]:
                 continue
             pm = _PATTERNS["trackwheel"].match(msg)
             if pm:
-                pending_odo["tracking_wheel"] = {
-                    k: parse_float(v) for k, v in _KV_PAIR.findall(pm.group(1))}
+                tw = {k: parse_float(v) for k, v in _KV_PAIR.findall(pm.group(1))}
+                pending_odo["tracking_wheel"] = tw
+                if "imu" in tw:
+                    pending_odo["imu_rotation"] = tw["imu"]
                 continue
             pm = _PATTERNS["heading"].match(msg)
             if pm:
@@ -347,8 +501,59 @@ def parse_log(path: str | Path) -> list[Session]:
                 if pm:
                     tick.voltage_left = int(pm.group(1))
                     tick.voltage_right = int(pm.group(2))
+                    continue
+                pm = _PATTERNS["drivectl"].match(msg)
+                if pm:
+                    for k, v in _KV_PAIR.findall(pm.group(1)):
+                        spec = DRIVECTL_FIELDS.get(k)
+                        if spec is not None:
+                            val = parse_float(v)
+                            setattr(tick, spec[0], int(val) if spec[1] is int and
+                                    math.isfinite(val) else val)
 
+    for s in sessions:
+        _assign_end_reasons(s)
     return sessions
+
+
+def _assign_end_reasons(session: Session) -> None:
+    """Fill Run.end_reason / end_t for every run of a session (see Run.end_reason).
+
+    A run that did not complete is decided by the first COMPSTATE line after its last
+    tick (and before the next run starts): PROS deleted the autonomous task for that mode
+    change. With no such line, a session from firmware that logs COMPSTATE ("new
+    firmware": it has a BUILD or COMPSTATE line) ends with "log_end"; older firmware gives
+    no evidence either way, so end_reason stays None.
+    """
+    new_firmware = bool(session.comp_states) or session.build_stamp is not None
+    for i, run in enumerate(session.runs):
+        if run.completed:
+            run.end_reason = "completed"
+            continue
+        if run.stopped_t is not None:
+            run.end_reason, run.end_t = "stopped", run.stopped_t
+            continue
+        last = run.ticks[-1].t if run.ticks else run.t_start
+        nxt = session.runs[i + 1].t_start if i + 1 < len(session.runs) else math.inf
+        state = next((c for c in session.comp_states if last <= c.t < nxt), None)
+        if state is not None:
+            run.end_reason, run.end_t = state.mode, state.t
+        elif new_firmware and nxt == math.inf:
+            run.end_reason, run.end_t = "log_end", last
+
+
+def end_summary(run: Run) -> str:
+    """One-line human description of how a run ended, e.g. "ended by disable at 14.8 s"."""
+    after = (f" at {run.end_t - run.t_start:.1f} s"
+             if run.end_t is not None else "")
+    return {
+        "completed": f"completed{after}",
+        "stopped": f"stopped by controller X{after}",
+        "disabled": f"ended by disable{after} (field control / switch)",
+        "opcontrol": f"ended by driver control{after}",
+        "log_end": f"cut{after}: log ends with no state line (power loss, crash or unflushed log)",
+    }.get(run.end_reason or "", f"ended by {run.end_reason}{after}" if run.end_reason
+          else "end unknown (firmware before COMPSTATE)")
 
 
 def trajectory_runs(sessions: list[Session], min_ticks: int = 20) -> list[Run]:

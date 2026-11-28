@@ -93,13 +93,10 @@ DrivetrainController::MotorVoltages DrivetrainController::calculateVoltages(
         rightIntegralError,
         rightDerivative);
 
-    // Logger::getInstance()->log("Left Feedforward: %f, Right Feedforward: %f", leftFeedforward, rightFeedforward);
-    // Logger::getInstance()->log("Left Feedback: %f, Right Feedback: %f", leftFeedback, rightFeedback);
-
-    // Combine feedforward and feedback
+    // Combine feedforward and feedback. The split is logged by the caller from lastTerms()
+    // (DRIVECTL); this used to be commented-out log lines here.
     double leftVoltage = leftFeedforward + leftFeedback;
     double rightVoltage = rightFeedforward + rightFeedback;
-    // Logger::getInstance()->log("Left Voltage: %f, Right Voltage: %f", leftVoltage, rightVoltage);
 
     // Turning scrub resists yaw: it drags the outer wheel back and pushes the inner
     // one forward, so the delivered differential falls short of the commanded one.
@@ -111,6 +108,18 @@ DrivetrainController::MotorVoltages DrivetrainController::calculateVoltages(
     double angularFeedforward = calculateAngularFeedforward(angularVelocitySetpoint);
     leftVoltage -= angularFeedforward;
     rightVoltage += angularFeedforward;
+
+    // Snapshot for lastTerms(), before the integral rollback and the desaturation below:
+    // the integral share is the one this tick's feedback was computed with.
+    terms.ffLeft = leftFeedforward;
+    terms.ffRight = rightFeedforward;
+    terms.fbLeft = leftFeedback;
+    terms.fbRight = rightFeedback;
+    terms.iLeft = kI * leftIntegralError;
+    terms.iRight = kI * rightIntegralError;
+    terms.angularFF = angularFeedforward;
+    terms.demandLeft = leftVoltage;
+    terms.demandRight = rightVoltage;
 
     // Conditional integration: a wheel whose demand does not fit on the rail, and
     // whose error points the same way as that demand, cannot use any more integral,

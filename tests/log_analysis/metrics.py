@@ -1424,3 +1424,166 @@ def fit_spin_scrub(runs: Run | list[Run]) -> dict:
     ks_r, kv_r, _ = _ols(ws, [p[2] for p in pts])
     return {"n": len(pts), "rate_min": min(ws), "rate_max": max(ws), "ks": ks, "kv": kv, "r2": r2,
             "ks_left": ks_l, "kv_left": kv_l, "ks_right": ks_r, "kv_right": kv_r}
+
+
+# ---------------------------------------------------------------- DRIVECTL / raw IMU
+# Firmware from 2026-11-11 (DRIVECTL line, TRACKWHEEL imu=). Every function returns
+# {"n": 0} (or an empty result) for older logs, so checks built on them skip.
+
+#: The DRIVECTL terms are printed "%.2f": each is within 0.005 of the true value, and
+#: ff + fb -/+ aff - dem sums four of them.
+DRIVECTL_ROUNDING = 0.005
+DRIVECTL_SUM_TOL = 4 * DRIVECTL_ROUNDING + 1e-9
+
+
+def desaturate(demand_left: float, demand_right: float,
+               limit: float = VOLTAGE_LIMIT) -> tuple[int, int]:
+    """DrivetrainController::calculateVoltages' desaturation, restated: keep the turn
+    (differential, clamped to the rail) first, clamp forward speed (common mode) into the
+    headroom left, then truncate toward zero like the firmware's static_cast<int>."""
+    common = 0.5 * (demand_left + demand_right)
+    differential = 0.5 * (demand_right - demand_left)
+    differential = max(-limit, min(limit, differential))
+    headroom = limit - abs(differential)
+    common = max(-headroom, min(headroom, common))
+    return int(common - differential), int(common + differential)
+
+
+def drivectl_ticks(run: Run) -> list:
+    """Ticks that carry a DRIVECTL line."""
+    return [tk for tk in run.ticks if tk.sample_index is not None]
+
+
+def drivectl_consistency(run: Run) -> dict:
+    """Self-consistency of the DRIVECTL terms with each other and with "Voltages:".
+
+    sum_*: |ff + fb - aff - dem| (left) and |ff + fb + aff - dem| (right), which the
+    controller makes exactly zero, so anything past the print rounding is a logging bug.
+    volt_*: |desaturate(dem) - Voltages| per wheel, on ticks the controller's output was
+    applied (ovr=0). The demand is rounded to 0.01, so truncation can land one count off.
+    over_rail: ticks where a wheel's demand exceeded ±127 (what desaturation cut).
+    """
+    sum_bad, volt_bad = [], []
+    worst_sum = worst_volt = 0.0
+    n = n_volt = over = 0
+    for tk in drivectl_ticks(run):
+        vals = (tk.ff_left, tk.ff_right, tk.fb_left, tk.fb_right, tk.ang_ff,
+                tk.demand_left, tk.demand_right)
+        if any(v is None or not math.isfinite(v) for v in vals):
+            continue
+        n += 1
+        res_l = abs(tk.ff_left + tk.fb_left - tk.ang_ff - tk.demand_left)
+        res_r = abs(tk.ff_right + tk.fb_right + tk.ang_ff - tk.demand_right)
+        worst_sum = max(worst_sum, res_l, res_r)
+        if max(res_l, res_r) > DRIVECTL_SUM_TOL:
+            sum_bad.append(tk)
+        if max(abs(tk.demand_left), abs(tk.demand_right)) > VOLTAGE_LIMIT:
+            over += 1
+        if tk.voltage_left is None or tk.voltage_right is None or tk.ctl_override:
+            continue
+        n_volt += 1
+        dl, dr = desaturate(tk.demand_left, tk.demand_right)
+        dv = max(abs(dl - tk.voltage_left), abs(dr - tk.voltage_right))
+        worst_volt = max(worst_volt, dv)
+        if dv > 1:
+            volt_bad.append(tk)
+    if n == 0:
+        return {"n": 0}
+    return {"n": n, "n_volt": n_volt, "worst_sum": worst_sum, "sum_bad": sum_bad,
+            "worst_volt": worst_volt, "volt_bad": volt_bad, "over_rail": over,
+            "over_rail_fraction": over / n}
+
+
+def sample_index_report(run: Run) -> dict:
+    """How the DRIVECTL sample index moves from one logged tick to the next.
+
+    The follower consumes exactly one sample per driving tick and none on a wait_lift
+    hold tick (it re-drives the held sample at rest, hold=1). So between consecutive
+    DRIVECTL ticks the index must step by exactly 1 on a driving tick and 0 on a hold
+    tick, and every hold tick must sit inside a logged wait_lift hold. Odometry-hold
+    ticks log no DRIVECTL line at all, so they show as time gaps, not index jumps.
+
+    behind: samples behind plan on the last tick, (elapsed ticks since the first
+    DRIVECTL tick) - (index advance): holds, odometry holds and loop overruns all add.
+    """
+    ticks = drivectl_ticks(run)
+    if not ticks:
+        return {"n": 0}
+    backwards, bad_steps, stray_holds = [], [], []
+    waits = run.lift_waits
+    for prev, tk in zip(ticks, ticks[1:]):
+        step = tk.sample_index - prev.sample_index
+        if step < 0:
+            backwards.append(tk)
+        elif step != (0 if tk.hold else 1):
+            bad_steps.append(tk)
+    for tk in ticks:
+        if tk.hold and not any(t0 <= tk.t and (t1 is None or tk.t <= t1) for t0, t1 in waits):
+            stray_holds.append(tk)
+    t0 = ticks[0].t
+    elapsed = round((ticks[-1].t - t0) / DT_NOMINAL)
+    advance = ticks[-1].sample_index - ticks[0].sample_index
+    return {"n": len(ticks), "backwards": backwards, "bad_steps": bad_steps,
+            "stray_holds": stray_holds, "hold_ticks": sum(1 for tk in ticks if tk.hold),
+            "behind_samples": elapsed - advance, "first_index": ticks[0].sample_index,
+            "last_index": ticks[-1].sample_index}
+
+
+def samples_behind_plan(run: Run) -> list[tuple[float, float]]:
+    """(t, samples behind plan) per DRIVECTL tick: elapsed 10 ms ticks since the run's
+    first DRIVECTL tick minus the index advance. Flat = on the plan's clock; a ramp = a
+    hold or lag, one sample per 10 ms."""
+    ticks = drivectl_ticks(run)
+    if not ticks:
+        return []
+    t0, i0 = ticks[0].t, ticks[0].sample_index
+    return [(tk.t, (tk.t - t0) / DT_NOMINAL - (tk.sample_index - i0)) for tk in ticks]
+
+
+def imu_scale_default() -> float:
+    """Config::IMU_HEADING_SCALE from config.hpp: the scale for a run whose Build config
+    line has no imuScale (all logs carrying imu= have one)."""
+    from .robot_config import _C
+    return _C.get("IMU_HEADING_SCALE", 1.0)
+
+
+def imu_heading_agreement(run: Run, scale: float | None = None) -> dict:
+    """Raw IMU rotation (TRACKWHEEL imu=) against the pose heading over a run.
+
+    Odometry::update integrates the heading only from the IMU: each tick
+    theta += -(imu - prev_imu) * IMU_HEADING_SCALE (deg -> rad); wall resets keep theta.
+    So the pose heading change since the run's first tick must equal
+    -scale * (raw rotation change), to the print rounding, on every tick with a finite
+    reading (a failed read holds the heading and the next good one catches up).
+    scale: the run's Build config imuScale, else config.hpp's IMU_HEADING_SCALE.
+    Firmware from 2026-11-11 also subtracts a gyro bias (the run's "IMUBIAS run" rate,
+    raw deg/s) per tick before scaling: theta += -((imu - prev) - rate * dt) * scale.
+    Returns the worst |difference| (rad) and per-tick series for plotting.
+    """
+    if scale is None:
+        scale = run.build_config.get("imuScale") or imu_scale_default()
+    rows = [(tk.t, tk.imu_rotation, tk.pose[2]) for tk in run.ticks
+            if tk.imu_rotation is not None and tk.pose is not None]
+    good = [(t, imu, th) for t, imu, th in rows if math.isfinite(imu) and math.isfinite(th)]
+    if len(good) < 2:
+        return {"n": 0}
+    t0, imu0, th0 = good[0]
+    bias = (run.imu_bias or {}).get("rate", 0.0)
+    if not math.isfinite(bias):
+        bias = 0.0
+    worst = 0.0
+    worst_t = t0
+    series = []
+    unwrapped = th0
+    prev = th0
+    for t, imu, th in good:
+        unwrapped += _wrap(th - prev)
+        prev = th
+        predicted = -math.radians(((imu - imu0) - bias * (t - t0)) * scale)
+        diff = (unwrapped - th0) - predicted
+        series.append((t, unwrapped, imu, diff))
+        if abs(diff) > worst:
+            worst, worst_t = abs(diff), t
+    return {"n": len(good), "nan_reads": len(rows) - len(good), "scale": scale,
+            "worst_rad": worst, "worst_t": worst_t, "series": series,
+            "turned_deg": math.degrees(unwrapped - th0)}
