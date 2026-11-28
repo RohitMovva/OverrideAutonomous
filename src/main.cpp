@@ -139,7 +139,9 @@ DistanceResetOdometry::DistanceSensor front_sensor(&front_distance_sensor, FRONT
 DistanceResetOdometry::DistanceSensor left_sensor(&left_distance_sensor, LEFT_DISTANCE_ALONG, LEFT_DISTANCE_ACROSS);
 DistanceResetOdometry::DistanceSensor right_sensor(&right_distance_sensor, RIGHT_DISTANCE_ALONG, RIGHT_DISTANCE_ACROSS);
 
-Pto pto(pto_motors, pto_solenoid, Pto::Mode::LIFT);
+// Boots on the intake/roller side so auton can run them from the first tick without a
+// SHIFT_TIME_MS wait. The lift rests at home unheld until a lift command claims the PTO.
+Pto pto(pto_motors, pto_solenoid, Pto::Mode::INTAKE);
 Lift lift(lift_winch_rotation, lift_claw_motor, lift_tower_distance_sensor,
           lift_loader_distance_sensor, pto);
 Intake intake(pto, intake_lift_solenoid, intake_distance_sensor);
