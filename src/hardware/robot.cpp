@@ -843,18 +843,27 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
             }
         }
 
-        // Check if the current waypoint is a trajectory point or action point
-        const DataPoint *point = trajectory.getNext();
-        std::visit([this](const auto &p)
-                   {
-            if constexpr (std::is_same_v<std::decay_t<decltype(p)>, TrajectoryPoint>) {
-                this->processTrajectory(p);
-                m_lastTrajectoryPoint = p;
-            } else {
-                this->processAction(p);
-            } }, *point);
-
-        trajectory_index++;
+        // Action rows take no time on the planner's clock, so run them and keep reading
+        // until a sample is consumed. Giving each its own tick put the robot one tick
+        // behind the plan per row (28 rows = 0.28 s on truelocalsawpalt, enough to cut
+        // the final leg off at 15 s). A wait_lift ends the tick instead, so the hold
+        // starts before the sample the action precedes, as it always has.
+        while (trajectory.hasNext())
+        {
+            const DataPoint *point = trajectory.getNext();
+            trajectory_index++;
+            if (const auto *sample = std::get_if<TrajectoryPoint>(point))
+            {
+                this->processTrajectory(*sample);
+                m_lastTrajectoryPoint = *sample;
+                break;
+            }
+            this->processAction(std::get<ActionPoint>(*point));
+            if (m_liftWaitPending)
+            {
+                break;
+            }
+        }
 
         // Use delta time from configuration
         pros::Task::delay_until(&loop_start_time, Config::DT); // Convert to milliseconds
