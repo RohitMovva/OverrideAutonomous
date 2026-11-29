@@ -40,6 +40,8 @@ void Lift::initialize()
     state_start_ms_ = pros::millis();
     hold_target_deg_ = 0.0;
     applied_mv_ = 0;
+    vel_est_ = 0.0;
+    vel_prev_ms_ = 0; // the first update() only takes the baseline
     Logger::getInstance()->log("Lift initialized (bottom = %.1f deg, max %.1f deg)",
                                get_position(), MAX_ANGLE_DEG);
 }
@@ -49,10 +51,6 @@ double Lift::get_position() const
     return rotation_.get_position() / 100.0;
 }
 
-double Lift::get_velocity() const
-{
-    return rotation_.get_velocity() / 100.0;
-}
 
 double Lift::target() const
 {
@@ -114,7 +112,10 @@ void Lift::enter_hold(double angle_deg, const char *why)
 {
     hold_target_deg_ = std::clamp(angle_deg, MIN_ANGLE_DEG, MAX_ANGLE_DEG);
     integral_mv_ = 0.0;
-    if (hold_target_deg_ <= MIN_ANGLE_DEG + HOME_TOLERANCE_DEG && get_position() <= MIN_ANGLE_DEG + HOME_TOLERANCE_DEG)
+    // Within the tolerance either side: a reading well below the bottom is a fault (a
+    // reversed sensor, or a power-on with the lift up), not a reason to cut the power
+    if (hold_target_deg_ <= MIN_ANGLE_DEG + HOME_TOLERANCE_DEG &&
+        std::fabs(get_position() - MIN_ANGLE_DEG) <= HOME_TOLERANCE_DEG)
     {
         state_ = State::HOME;
         hold_target_deg_ = MIN_ANGLE_DEG;
@@ -184,7 +185,14 @@ void Lift::update()
 {
     const uint32_t now = pros::millis();
     const double pos = get_position();
-    const double vel = get_velocity();
+    if (vel_prev_ms_ != 0 && now > vel_prev_ms_)
+    {
+        const double raw = (pos - vel_prev_pos_) / ((now - vel_prev_ms_) / 1000.0);
+        vel_est_ += VEL_FILTER_ALPHA * (raw - vel_est_);
+    }
+    vel_prev_pos_ = pos;
+    vel_prev_ms_ = now;
+    const double vel = vel_est_;
     const int requested = manual_mv_;
     manual_mv_ = 0;
     const int dir = requested > 0 ? 1 : requested < 0 ? -1 : 0;

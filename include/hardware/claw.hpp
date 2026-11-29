@@ -51,8 +51,8 @@ public:
         LOWER    ///< score step 3
     };
 
-    /// Piston output that closes the claw. PLACEHOLDER: flip if R2 opens when it should close.
-    static constexpr bool CLOSED_STATE = true;
+    /// Piston output that closes the claw.
+    static constexpr bool CLOSED_STATE = false;
 
     /// Roller voltage at idle, mV (sign = inward). Direction PLACEHOLDER.
     static constexpr int IDLE_MV = 8000;

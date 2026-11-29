@@ -103,24 +103,24 @@ static bool tareDriveEncodersBlocking(pros::MotorGroup &left, pros::MotorGroup &
 bool skills = false;
 pros::Controller master(pros::E_CONTROLLER_MASTER);
 // Order is 11W, 5.5W, 11W on both sides: Config::LEFT/RIGHT_ODOM_MOTOR_MASK and the
-// DRIVEHEALTH L0..L2 / R0..R2 indices depend on it. Directions PLACEHOLDER.
+// DRIVEHEALTH L0..L2 / R0..R2 indices depend on it.
 pros::MotorGroup left_mg({-12, -13, -14});
 pros::MotorGroup right_mg({17, 18, 19});
 
-/// One 11W, red cartridge, 12T -> 48T into the bottom linkage. Direction PLACEHOLDER.
-pros::Motor lift_motor(9, pros::v5::MotorGears::red);
-/// On the six-bar / four-bar joint. Raising the lift must raise the reading (else negate).
-pros::Rotation lift_rotation(3);
+/// One 11W, red cartridge, 12T -> 48T into the bottom linkage.
+pros::Motor lift_motor(-9, pros::v5::MotorGears::red);
+/// On the six-bar / four-bar linkage
+pros::Rotation lift_rotation(-3);
 
-/// Intake, one 5.5W. Direction PLACEHOLDER.
-pros::MotorGroup intake_motors({11});
-/// Roller mech, one 5.5W; Y turns it 180 deg (no optical sensor for now). Direction PLACEHOLDER.
-pros::Motor roller_motor(4, pros::v5::MotorGears::green);
+/// Intake, one 5.5W.
+pros::MotorGroup intake_motors({-11});
+/// Roller mech, one 5.5W; Y turns it 180 deg (no optical sensor for now).
+pros::Motor roller_motor(-4, pros::v5::MotorGears::green);
 
 /// ADI A
 EnhancedDigitalOut flipper_piston(1, false);
 
-/// Claw rollers, two 5.5W that always spin together (left 5, right 8). Directions PLACEHOLDER.
+/// Claw rollers, two 5.5W that always spin together (left 5, right 8).
 pros::MotorGroup claw_rollers({5, -8});
 /// Claw open/close piston, ADI B. Claw::CLOSED_STATE (PLACEHOLDER) sets which level closes.
 EnhancedDigitalOut claw_piston(2, Claw::CLOSED_STATE);
@@ -172,7 +172,7 @@ Logger *logger = Logger::getInstance();
 // Tracking pods: two 2 in omni wheels at +-45 degrees (Config::*_POD_*). Pushing the robot
 // forward must raise both readings; negate a port if one falls. Directions PLACEHOLDER.
 pros::Rotation left_pod(15);
-pros::Rotation right_pod(16); ///< the top one in the CAD render
+pros::Rotation right_pod(16);
 
 /// Run odometry in driver control and show the pose on the brain screen (LEFT zeroes it),
 /// for the pod checks in config.hpp. Each tick writes a few odometry lines to the log, so

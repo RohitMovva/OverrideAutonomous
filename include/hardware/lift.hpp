@@ -156,8 +156,10 @@ public:
 
     /// Rotation sensor angle, degrees above the bottom
     double get_position() const;
-    /// Rotation sensor speed, deg/s (positive = rising)
-    double get_velocity() const;
+    /// Lift speed, deg/s (positive = rising), from the change in the sensor's angle.
+    /// Not Rotation::get_velocity: boot 0252 showed it ~100x under the real speed with
+    /// the /100 its documented centidegrees-per-second needs.
+    double get_velocity() const { return vel_est_; }
     /// Angle the lift is holding at or running to
     double target() const;
     /// Last voltage sent to the motor (after the slew limiter), mV
@@ -193,6 +195,12 @@ private:
     int sweep_cycle_ = 0;          ///< completed up-and-down passes
     uint32_t sweep_pause_until_ = 0;
     uint32_t last_log_ms_ = 0;
+    /// Filtered speed estimate (deg/s) and the angle / time it was last updated from
+    double vel_est_ = 0.0;
+    double vel_prev_pos_ = 0.0;
+    uint32_t vel_prev_ms_ = 0;
+    /// Weight of the newest sample in the speed filter (a 10 ms tick gives ~30 ms lag)
+    static constexpr double VEL_FILTER_ALPHA = 0.3;
 };
 
 #endif // LIFT_HPP
