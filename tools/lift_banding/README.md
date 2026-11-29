@@ -13,6 +13,39 @@ tests/.venv/bin/python tools/lift_banding/banding.py --band 32 --payload 1.0
 tests/.venv/bin/python -m pytest tools/lift_banding -q           # linkage closure + travel checks
 ```
 
+## Layout viewer (`visualize.py`)
+
+```bash
+tests/.venv/bin/python tools/lift_banding/visualize.py     # → tests/output/lift_banding/banding_viewer.html (opens offline)
+tests/.venv/bin/python tools/lift_banding/visualize.py --layout idea.json --band-scale 0.8
+```
+
+The viewer shows the lift in side view with an angle slider. Each layout is a tab:
+- the bands on the robot (`installed_bands.json`);
+- any `--layout` files;
+- the best two-post layout;
+- the best triangle (one band looped over three posts).
+
+For each layout it shows:
+- the posts in shop terms (which part, how far from which pivot, which edge);
+- the torque over the travel;
+- the worst load carrying a piece and empty;
+- the worst load with any one post 0.5 in off, which separates sturdy layouts from ones
+  that need a perfect hole.
+
+The search only puts posts on member centre lines (`--on-metal` in `banding.py`), so
+nothing needs extra metal. Posts go on the lift's moving parts only: not the tower, not
+the stage-2 bars (no room, 2026-11-25), and not the push rod or crank. Among layouts that
+keep the motor under 30% of stall, the most robust wins.
+
+Layout files give a group's posts as `"a"`/`"b"`, or as a `"posts"` list of two or three:
+each `{"bar", "along_in", "across_in"}`, or `{"link", "xy": [x, z]}` at the CAD
+(lift down) pose.
+
+A triangle assumes the band slides round its posts with even tension. Put smooth spacers
+or bushings on the corners. A band that grips a rough standoff acts more like separate
+two-post bands.
+
 ## From robot logs (`from_logs.py`)
 
 Calibrates the model against the lift as built, then recommends bands.

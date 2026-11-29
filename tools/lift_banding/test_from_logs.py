@@ -33,8 +33,8 @@ def _lines(lift, band, groups, loaded: bool, t0: float):
         for pos in positions:
             theta = lift.theta0 + math.radians(pos)
             tau = lift.gravity_torque(theta, 1.0 if loaded else 0.0)[0]
-            for (*_, n), one in zip(groups, fl.one_band_torques(lift, np.array([theta]), band, groups)):
-                tau += TRUE_BAND_SCALE * n * one[0]
+            for g, one in zip(groups, fl.one_band_torques(lift, np.array([theta]), band, groups)):
+                tau += TRUE_BAND_SCALE * g.per_side * one[0]
             tau += direction * FRICTION
             rpm = direction * fl.SWEEP_RPM
             tau_out = tau / (bd.INLB_PER_NM * motor["ratio"])
@@ -93,7 +93,7 @@ def test_weaker_bands_call_for_more_of_them(sweep_log, setup):
     curve = fl.static_curve(fl.sweep_points(fl.liftctl.parse_lift_log(sweep_log), lift)[0])
     f = fl.fit(curve, lift, band, groups)
     best = fl.recommend(lift, band, groups, f, friction=FRICTION, max_per_side=14)[0]
-    installed = groups[0][-1]
+    installed = groups[0].per_side
     # At 70% strength the 8 bands the CAD layout chose are too few
     assert best["counts"][0] > installed
 

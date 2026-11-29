@@ -1,12 +1,20 @@
 {
-  "_note": "The bands on the robot now, for from_logs.py. ASSUMED from the 2026-11-25 CAD layout (Onshape part studio 'Lift bands'): 8 #64 per side, double-wrapped, stage-1 lower bar 3.0 in from its tower pivot to the long bar 1.0 in from its tower pivot, 0.5 in off its centre line (+0.5 reproduces that layout's 32% of stall carrying a piece; -0.5 would leave the lift 107%). Confirm against the robot (count, wraps, both holes, which side of centre) and edit. A post is on a bar of banding.BARS: along_in from that bar's first pivot toward the other, across_in to its left in the side view (x forward, z up).",
+  "_note": "The bands on the robot now, for from_logs.py and visualize.py. Posts confirmed 2026-11-28: the 6-bar long bar 1.0 in from its (upper) tower pivot and the 6-bar bottom bar 3.0 in from its (lower) tower pivot. 10 #64 per side: 6 of a stronger batch and 4 of a weaker one, entered as 10 equal bands until their strength ratio is measured. NOT yet confirmed: the wraps (2 assumed) and which side of the long bar's centre line its post sits (+0.5 in assumed, from the 2026-11-25 CAD layout). A post is on a bar of banding.BARS: along_in from that bar's first pivot toward the other, across_in to its left in the side view (x forward, z up).",
   "band": "64",
   "groups": [
     {
-      "a": {"bar": "bar1_lower", "along_in": 3.0, "across_in": 0.0},
-      "b": {"bar": "bar1_long", "along_in": 1.0, "across_in": 0.5},
+      "a": {
+        "bar": "bar1_lower",
+        "along_in": 3.0,
+        "across_in": 0.0
+      },
+      "b": {
+        "bar": "bar1_long",
+        "along_in": 1.0,
+        "across_in": 0.5
+      },
       "wraps": 2,
-      "per_side": 8
+      "per_side": 10
     }
   ]
 }

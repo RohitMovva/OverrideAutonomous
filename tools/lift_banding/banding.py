@@ -22,6 +22,7 @@ Run:  tests/.venv/bin/python tools/lift_banding/banding.py [--band 64] [--plot]
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import math
 from dataclasses import dataclass, field
@@ -168,6 +169,9 @@ class Posts:
     dpos: np.ndarray = None
 
 
+#: Links of the second stage, which the 2026-11-25 3D check found no room for posts on
+STAGE2_LINKS = ("bar2_upper", "bar2_lower", "end_effector")
+
 #: Bars a post can sit on: link -> (the pivot distances are measured from, the far pivot)
 BARS = {"bar1_lower": ("tower_lower", "mid_lower"), "bar1_long": ("tower_upper", "mt_lower"),
         "bar1_upper": ("mid_upper", "mt_upper_bar1"), "bar2_upper": ("mt_s2_upper", "ee_upper"),
@@ -183,18 +187,74 @@ def post_on_bar(lift: Lift, link: str, along_in: float, across_in: float = 0.0) 
     return lift.pivots[a] + along_in * u + across_in * np.array([-u[1], u[0]])
 
 
+def loop_torque(lift: Lift, theta, posts, wraps: int, band: dict, sides: int = 2, post_d: float = 0.25):
+    """Torque at the lift (in*lb, + = the motor lifts) of ONE band per side looped over
+    `posts` [(link, xy at the CAD pose)], and its stretch ratio, over theta.
+
+    Two posts: the band runs out and back (length 2 x the gap). Three posts: a triangle
+    (length = the perimeter, in the given order), with the tension the same all round,
+    i.e. the band slides over the posts. Either way the loop turns once around in total,
+    adding pi x the post diameter. Same physics as Optimizer.all_lines / best_triangles."""
+    placed = [lift.place_d(link, xy, theta) for link, xy in posts]
+    n = len(placed)
+    P = dP = 0.0
+    for k in range(n if n > 2 else 1):
+        (pa, da), (pb, db) = placed[k], placed[(k + 1) % n]
+        diff, ddiff = pa[0] - pb[0], da[0] - db[0]
+        dist = np.hypot(diff[:, 0], diff[:, 1])
+        P = P + dist
+        dP = dP + (diff * ddiff).sum(-1) / np.maximum(dist, 1e-9)
+    if n == 2:
+        P, dP = 2 * P, 2 * dP
+    lam = wraps * (P + math.pi * post_d) / band["C0"]
+    return sides * wraps * gent_tension(lam, band) * dP, lam
+
+
 def line_torque(lift: Lift, theta, link_a: str, xy_a, link_b: str, xy_b, wraps: int,
                 band: dict, sides: int = 2, post_d: float = 0.25):
-    """Torque at the lift (in*lb, + = the motor lifts) of ONE band per side on the posts
-    (xy at the CAD pose), and its stretch ratio, over theta. Same physics as
-    Optimizer.all_lines."""
-    pa, da = lift.place_d(link_a, xy_a, theta)
-    pb, db = lift.place_d(link_b, xy_b, theta)
-    diff, ddiff = pa[0] - pb[0], da[0] - db[0]
-    dist = np.hypot(diff[:, 0], diff[:, 1])
-    ddist = (diff * ddiff).sum(-1) / np.maximum(dist, 1e-9)
-    lam = wraps * (2 * dist + math.pi * post_d) / band["C0"]
-    return sides * wraps * gent_tension(lam, band) * 2 * ddist, lam
+    """loop_torque for a two-post band."""
+    return loop_torque(lift, theta, [(link_a, xy_a), (link_b, xy_b)], wraps, band, sides, post_d)
+
+
+@dataclass
+class BandGroup:
+    """per_side identical bands, each looped `wraps` times over 2 or 3 posts."""
+    posts: list          # [(link, xy at the CAD pose)]
+    wraps: int
+    per_side: int
+    band: dict
+
+    def one(self, lift: Lift, theta, posts=None):
+        """(torque of one band per side, stretch) over theta."""
+        return loop_torque(lift, theta, self.posts if posts is None else posts, self.wraps, self.band)
+
+    def torque(self, lift: Lift, theta, posts=None):
+        t1, lam = self.one(lift, theta, posts)
+        return self.per_side * t1, lam
+
+
+def post_xy(lift: Lift, spec: dict):
+    """(link, xy) of a post in a layout file: {"bar", "along_in", "across_in"} on a bar of
+    BARS, or {"link", "xy": [x, z]} anywhere on a link at the CAD (down) pose."""
+    if "bar" in spec:
+        return spec["bar"], post_on_bar(lift, spec["bar"], spec["along_in"], spec.get("across_in", 0.0))
+    return spec["link"], np.asarray(spec["xy"], float)
+
+
+def load_layout(path, lift: Lift, band_scale: float = 1.0):
+    """(name, band, [BandGroup]) from a layout file (installed_bands.json's format; a group
+    gives its posts as "a" and "b", or as a "posts" list of 2 or 3). band_scale multiplies
+    the preset band's strength (from_logs.py measures it)."""
+    spec = json.loads(Path(path).read_text())
+    band = dict(BANDS[spec.get("band", "64")])
+    band["k"] *= band_scale
+    groups = []
+    for g in spec["groups"]:
+        posts = [post_xy(lift, p) for p in (g["posts"] if "posts" in g else [g["a"], g["b"]])]
+        if len(posts) not in (2, 3):
+            raise ValueError(f"{path}: a band group needs 2 or 3 posts, not {len(posts)}")
+        groups.append(BandGroup(posts, int(g["wraps"]), int(g["per_side"]), band))
+    return spec.get("name", Path(path).stem.replace("_", " ")), band, groups
 
 
 def candidate_posts(lift: Lift, grid=0.5, bar_offsets=(-0.5, 0.0, 0.5), pivot_clear=0.75, regions=None):
@@ -227,6 +287,33 @@ def candidate_posts(lift: Lift, grid=0.5, bar_offsets=(-0.5, 0.0, 0.5), pivot_cl
     return Posts(links, np.array(pts), desc)
 
 
+def member_posts(lift: Lift, grid=0.5, pivot_clear=0.75):
+    """Band posts only where there is metal: on the centre line of every member in
+    SEGMENTS (bars, midlink, middle tower, tower upright), every `grid` inches, clear of
+    the pivots. Bars are measured from their BARS pivot, so placements read the same as
+    candidate_posts'."""
+    P = lift.pivots
+    links, pts, desc, seen = [], [], [], set()
+    for link, segs in SEGMENTS.items():
+        for a, b in segs:
+            if link in BARS:
+                a, b = BARS[link]
+            u = P[b] - P[a]; L = np.hypot(*u); u = u / L
+            for s in np.arange(grid, L - grid / 2, grid):
+                xy = P[a] + s * u
+                key = (link, round(float(xy[0]), 3), round(float(xy[1]), 3))
+                if key in seen:
+                    continue
+                own = [P[q] for seg in SEGMENTS.get(link, []) for q in seg]
+                if any(np.hypot(*(xy - q)) < pivot_clear for q in own):
+                    continue
+                seen.add(key)
+                links.append(link); pts.append(xy)
+                desc.append(f"{s:.1f} in from {a}, +0.0 in across" if link in BARS else
+                            f"x={xy[0]:.2f}, z={xy[1]:.2f} (CAD, lift down)")
+    return Posts(links, np.array(pts), desc)
+
+
 def segments_cross(p1, p2, q1, q2, end_excl=0.15):
     """Strict crossing of segment p1p2 with q1q2, arrays (..., 2). Ignores touching within
     end_excl inches of the band's posts."""
@@ -253,7 +340,13 @@ class Group:
 
 class Optimizer:
     def __init__(self, lift: Lift, band="64", K=61, post_d=0.25, lam_max=3.0, lam_min=1.05,
-                 max_wraps=3, max_per_side=8, sides=2, bar_offsets=(-0.5, 0.0, 0.5)):
+                 max_wraps=3, max_per_side=8, sides=2, bar_offsets=(-0.5, 0.0, 0.5),
+                 outboard=False, exclude_links=(), on_metal=False):
+        """outboard: the bands run outside the bars, so a band crossing a member in the
+        side view is no collision; only the gear keep-outs are checked. exclude_links:
+        links that take no posts (e.g. the stage-2 bars, which the 2026-11-25 3D check
+        found no room on). on_metal: posts only on member centre lines (member_posts),
+        never in open space beside them."""
         self.lift, self.band, self.post_d = lift, BANDS[band], post_d
         self.lam_max, self.lam_min, self.max_wraps, self.max_per_side, self.sides = lam_max, lam_min, max_wraps, max_per_side, sides
         self.theta = np.linspace(lift.theta0, lift.theta_up, K)
@@ -262,15 +355,19 @@ class Optimizer:
         self.tau_empty = lift.gravity_torque(self.theta, 0.0)
         self.tau_loaded = lift.gravity_torque(self.theta, 1.0)
         self.scale = np.sqrt(np.mean(self.tau_g**2))
-        self.posts = candidate_posts(lift, bar_offsets=bar_offsets)
+        self.posts = member_posts(lift) if on_metal else candidate_posts(lift, bar_offsets=bar_offsets)
+        if exclude_links:
+            keep = [l not in exclude_links for l in self.posts.link]
+            self.posts = Posts([l for l, k in zip(self.posts.link, keep) if k], self.posts.xy0[np.array(keep)],
+                               [d for d, k in zip(self.posts.desc, keep) if k])
         pos, dpos = [], []
         for idx, (link, xy) in enumerate(zip(self.posts.link, self.posts.xy0)):
             p, dp = lift.place_d(link, xy, self.theta)
             pos.append(p[0]); dpos.append(dp[0])
         self.posts.pos, self.posts.dpos = np.array(pos), np.array(dpos)
         # members for the interference check: (link, endpoints (K,2) x 2)
-        self.members = [(link, lift.pivot(a, self.theta), lift.pivot(b, self.theta))
-                        for link, segs in SEGMENTS.items() for a, b in segs]
+        self.members = [] if outboard else [(link, lift.pivot(a, self.theta), lift.pivot(b, self.theta))
+                                            for link, segs in SEGMENTS.items() for a, b in segs]
         # keep-out circles (gears): drop posts inside them; bands through them are rejected in crosses()
         self.keepouts = [(lift.pivot(k["centre"], self.theta), k["radius_in"]) for k in lift.model.get("keepouts", [])]
         inside = np.zeros(len(self.posts.link), bool)
@@ -294,6 +391,60 @@ class Optimizer:
             if (np.hypot(*(a + t[:, None] * ab - c).T) < r).any():
                 return True
         return any(segments_cross(a, b, q1, q2).any() for link, q1, q2 in self.members if link not in (li, lj))
+
+    def edges_clear(self, idx) -> bool:
+        """Every edge of a band loop over the posts idx avoids the keep-outs and members."""
+        idx = list(idx)
+        edges = [(idx[0], idx[1])] if len(idx) == 2 else list(zip(idx, idx[1:] + idx[:1]))
+        return not any(self.crosses(i, j) for i, j in edges)
+
+    def band_group(self, idx, wraps, per_side) -> BandGroup:
+        return BandGroup([(self.posts.link[i], self.posts.xy0[i]) for i in idx], int(wraps), int(per_side),
+                         self.band)
+
+    # -------------------------------------------------------------- triangles
+    def best_triangles(self, top=10, per_count=40):
+        """Single triangle groups: every three posts on at least two links, every wrap
+        count and band count; scored like the lines. Returns [(cost, BandGroup)] best
+        first. The search is over N^3 / 6 triangles, so it wants a small post set
+        (on_metal: ~60 posts, ~30k triangles)."""
+        N = len(self.posts.link)
+        if N > 120:
+            raise ValueError(f"{N} posts is too many for the triangle search; use on_metal=True")
+        link = np.array(self.posts.link)
+        tri = np.array([t for t in itertools.combinations(range(N), 3) if len(set(link[list(t)])) >= 2])
+        if not len(tri):
+            return []
+        P = dP = 0.0
+        for a, b in ((0, 1), (1, 2), (2, 0)):
+            diff = self.posts.pos[tri[:, a]] - self.posts.pos[tri[:, b]]
+            ddiff = self.posts.dpos[tri[:, a]] - self.posts.dpos[tri[:, b]]
+            dist = np.hypot(diff[..., 0], diff[..., 1])
+            P = P + dist
+            dP = dP + (diff * ddiff).sum(-1) / np.maximum(dist, 1e-9)
+        found = []
+        for n in range(1, self.max_wraps + 1):
+            lam = n * (P + math.pi * self.post_d) / self.band["C0"]
+            ok = np.flatnonzero((lam.max(1) <= self.lam_max) & (lam.min(1) >= self.lam_min))
+            if not len(ok):
+                continue
+            tau1 = self.sides * n * gent_tension(lam[ok], self.band) * dP[ok]
+            for m in range(1, self.max_per_side + 1):
+                c = self.cost(self.tau_g[None] + m * tau1)
+                for k in np.argsort(c)[:per_count]:
+                    found.append((float(c[k]), tuple(int(v) for v in tri[ok[k]]), n, m))
+        found.sort()
+        out, seen = [], set()
+        for c, idx, n, m in found:
+            if (idx, n) in seen:
+                continue
+            seen.add((idx, n))
+            if not self.edges_clear(idx):
+                continue
+            out.append((c, self.band_group(idx, n, m)))
+            if len(out) >= top:
+                break
+        return out
 
     # -------------------------------------------------------------- single line groups
     def all_lines(self):
@@ -446,13 +597,19 @@ def main(argv=None):
     ap.add_argument("--max-per-side", type=int, default=8)
     ap.add_argument("--lam-max", type=float, default=3.0, help="max band stretch ratio")
     ap.add_argument("--plot", action="store_true")
+    ap.add_argument("--outboard", action="store_true",
+                    help="bands run outside the bars: skip the side-view member crossing check")
+    ap.add_argument("--no-stage2", action="store_true", help="no posts on the stage-2 bars or the end effector")
+    ap.add_argument("--on-metal", action="store_true", help="posts only on member centre lines, not beside them")
+    ap.add_argument("--triangles", action="store_true", help="also search triangle bands (needs --on-metal)")
     ap.add_argument("--out", default=str(HERE.parent.parent / "tests" / "output" / "lift_banding"))
     a = ap.parse_args(argv)
     model = json.loads(Path(a.model).read_text())
     if a.payload is not None:
         model["payload_lb"] = a.payload
     lift = Lift(model)
-    opt = Optimizer(lift, band=a.band, max_per_side=a.max_per_side, lam_max=a.lam_max)
+    opt = Optimizer(lift, band=a.band, max_per_side=a.max_per_side, lam_max=a.lam_max, outboard=a.outboard,
+                    exclude_links=STAGE2_LINKS if a.no_stage2 else (), on_metal=a.on_metal)
     print(f"Lift travel {model['theta_down_deg']:.1f} .. {model['theta_up_deg']:.1f} deg, "
           f"moving mass {sum(b['mass_lb'] for b in model['bodies']):.2f} lb + payload {model['payload_lb']:.2f} lb, "
           f"{len(opt.posts.link)} candidate posts")
@@ -472,6 +629,15 @@ def main(argv=None):
                   f"bottom/top loaded {s['loaded']['tau_bottom']:+.1f}/{s['loaded']['tau_top']:+.1f}")
             print(opt.describe(groups))
             report.append((c, groups))
+    if a.triangles:
+        print("\n== Triangle (one band looped over three posts) ==")
+        for c, g in opt.best_triangles(top=3):
+            t, lam = g.torque(lift, opt.theta)
+            worst = max(lift.motor_fraction(opt.tau_loaded + t).max(), lift.motor_fraction(opt.tau_empty + t).max())
+            print(f"cost {c:.3f}: {g.per_side} x {opt.band['label']} per side, {g.wraps} wrap(s), "
+                  f"stretch {lam.min():.2f}-{lam.max():.2f}x, worst {100 * worst:.0f}% of stall")
+            for link, xy in g.posts:
+                print(f"      post: {link:13} [CAD x={xy[0]:.2f} z={xy[1]:.2f}]")
     if a.plot:
         out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
         best = sorted(report, key=lambda r: r[0])

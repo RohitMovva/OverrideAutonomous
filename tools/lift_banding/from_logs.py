@@ -143,20 +143,15 @@ def static_curve(points: list[Point], bin_deg: float = 3.0) -> StaticCurve:
 
 
 def load_installed(path: Path, lift: bd.Lift) -> tuple[dict, list]:
-    """(band preset, [(link_a, xy_a, link_b, xy_b, wraps, per_side)]) from installed_bands.json."""
-    spec = json.loads(path.read_text())
-    groups = []
-    for g in spec["groups"]:
-        a, b = g["a"], g["b"]
-        groups.append((a["bar"], bd.post_on_bar(lift, a["bar"], a["along_in"], a.get("across_in", 0.0)),
-                       b["bar"], bd.post_on_bar(lift, b["bar"], b["along_in"], b.get("across_in", 0.0)),
-                       int(g["wraps"]), int(g["per_side"])))
-    return bd.BANDS[spec.get("band", "64")], groups
+    """(band preset, [banding.BandGroup]) from installed_bands.json: two-post or triangle
+    groups (see banding.load_layout)."""
+    _, band, groups = bd.load_layout(path, lift)
+    return band, groups
 
 
 def one_band_torques(lift: bd.Lift, theta, band: dict, groups: list) -> list[np.ndarray]:
     """Per installed group: the torque of ONE band per side (preset band constants)."""
-    return [bd.line_torque(lift, theta, la, xa, lb, xb, w, band)[0] for la, xa, lb, xb, w, _ in groups]
+    return [g.one(lift, theta)[0] for g in groups]
 
 
 @dataclass
@@ -171,7 +166,7 @@ class Fit:
 def fit(curve: StaticCurve, lift: bd.Lift, band: dict, groups: list, fit_gravity: bool = False) -> Fit:
     """Least squares of the static curve on the model (see the module docstring)."""
     g = np.where(curve.loaded, lift.gravity_torque(curve.theta, 1.0), lift.gravity_torque(curve.theta, 0.0))
-    installed = sum(n * t for (*_, n), t in zip(groups, one_band_torques(lift, curve.theta, band, groups))) \
+    installed = sum(g.per_side * t for g, t in zip(groups, one_band_torques(lift, curve.theta, band, groups))) \
         if groups else np.zeros_like(curve.theta)
     cols, y = [], curve.torque.copy()
     if fit_gravity:
@@ -228,7 +223,7 @@ def plot(path: Path, curve: StaticCurve, points, lift, band, groups, f: Fit, bes
     theta = np.linspace(lift.theta0, lift.theta_up, 121)
     deg = np.degrees(theta)
     ones = [f.band_scale * t for t in one_band_torques(lift, theta, band, groups)]
-    now = sum(n * t for (*_, n), t in zip(groups, ones)) if groups else 0.0
+    now = sum(g.per_side * t for g, t in zip(groups, ones)) if groups else 0.0
     rec = sum(n * t for n, t in zip(best["counts"], ones)) if groups else 0.0
     fig, ax = plt.subplots(figsize=(10, 5.5))
     for loaded, col, label in ((False, "#0090c8", "empty"), (True, "#8b45f0", "carrying a piece")):
@@ -312,7 +307,7 @@ def main(argv=None) -> int:
               "(count, wraps, holes) before trusting the recommendation.")
 
     rec = recommend(lift, band, groups, f, friction, a.max_per_side)
-    now = tuple(n for *_, n in groups)
+    now = tuple(g.per_side for g in groups)
     current = next(r for r in rec if r["counts"] == now) if groups else None
     print(f"\nBands per side on the installed posts (worst case includes friction):")
     print(f"  {'per side':>10}  {'cost':>6}  {'empty':>6}  {'loaded':>7}  bottom/top loaded (in*lb)")
@@ -339,6 +334,7 @@ def main(argv=None) -> int:
         singles, single_cost = opt.best_single(lines, top=3)
         pairs = opt.best_pairs(lines, single_cost, top=3)
         print("\n== Full re-layout with the calibrated band (2D interference check only; see README) ==")
+        print("   (tools/lift_banding/visualize.py --band-scale also searches triangles on metal and draws them)")
         for title, res in (("One band group", singles[:3]), ("Two band groups", pairs[:3])):
             print(f"-- {title}")
             for c, layout in res:

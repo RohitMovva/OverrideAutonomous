@@ -1,0 +1,308 @@
+<title>Lift Band Planner</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: drawing-board split. Lift side view on the left with its angle slider, the
+   build sheet (posts, numbers, torque curve) on the right; stacks on a phone. */
+:root {
+  --bg: #f2f4f6; --panel: #ffffff; --fg: #17212b; --muted: #5a6774; --line: #d7dde3; --grid: #e6eaee;
+  --frame: #2f3c48; --tower: #8794a1; --g1: #0090c8; --g2: #8b45f0; --g3: #b86b00;
+  --good: #1d7f47; --warn: #a8690f; --bad: #b8352a; --chip: #eef1f4;
+  --sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0f1418; --panel: #161d23; --fg: #e3eaf0; --muted: #96a4b1; --line: #27323c; --grid: #1e272f;
+  --frame: #c6d0d9; --tower: #6c7986; --g1: #39b6e8; --g2: #a67cff; --g3: #e39b33;
+  --good: #4cc27e; --warn: #e2a845; --bad: #ef6b5d; --chip: #1e262d; color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --bg: #0f1418; --panel: #161d23; --fg: #e3eaf0; --muted: #96a4b1; --line: #27323c; --grid: #1e272f;
+  --frame: #c6d0d9; --tower: #6c7986; --g1: #39b6e8; --g2: #a67cff; --g3: #e39b33;
+  --good: #4cc27e; --warn: #e2a845; --bad: #ef6b5d; --chip: #1e262d; color-scheme: dark; }
+body { background: var(--bg); color: var(--fg); font-family: var(--sans); font-size: 14px; line-height: 1.45; }
+.wrap { max-width: 1240px; margin: 0 auto; padding-block: 20px 32px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: end; justify-content: space-between; gap: 12px; }
+h1 { font-size: 22px; font-weight: 600; margin: 0; letter-spacing: -0.01em; text-wrap: balance; }
+.note { color: var(--muted); font-size: 13px; margin: 2px 0 0; }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; background: var(--chip); padding: 4px; border-radius: 8px; }
+.tabs button { font: inherit; font-size: 13px; border: 0; background: transparent; color: var(--muted);
+  padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+.tabs button[aria-selected="true"] { background: var(--panel); color: var(--fg); font-weight: 500;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
+.tabs button:focus-visible, .ctl button:focus-visible, input[type=range]:focus-visible { outline: 2px solid var(--g1); outline-offset: 2px; }
+main { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px; min-width: 0; }
+.stage svg { width: 100%; height: auto; display: block; }
+.ctl { display: flex; align-items: center; gap: 12px; margin-top: 10px; flex-wrap: wrap; }
+.ctl button { font: inherit; font-size: 13px; border: 1px solid var(--line); background: var(--chip); color: var(--fg);
+  border-radius: 6px; padding: 5px 12px; cursor: pointer; min-width: 64px; }
+.ctl input[type=range] { flex: 1 1 200px; min-width: 0; accent-color: var(--g1); }
+.readout { font-family: var(--mono); font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.readout b { color: var(--fg); font-weight: 500; }
+.side { display: grid; gap: 16px; }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.stat { display: grid; gap: 2px; }
+.stat .k { font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+.stat .v { font-family: var(--mono); font-size: 20px; font-variant-numeric: tabular-nums; display: flex; align-items: baseline; gap: 8px; }
+.chip { font-family: var(--sans); font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--chip); }
+.chip.good { color: var(--good); } .chip.warn { color: var(--warn); } .chip.bad { color: var(--bad); }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 0 0 10px; font-weight: 500; }
+.group { display: grid; gap: 6px; padding: 10px 0; border-top: 1px solid var(--line); }
+.group:first-of-type { border-top: 0; padding-top: 0; }
+.ghead { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.swatch { width: 14px; height: 4px; border-radius: 2px; flex: none; }
+.post { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 6px; }
+.post .tag { font-family: var(--mono); font-size: 12px; color: var(--muted); padding-top: 1px; }
+.post .part { font-weight: 500; }
+.post .where { color: var(--muted); }
+.live { font-family: var(--mono); font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.chart svg { width: 100%; height: auto; display: block; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); margin-top: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend i { width: 18px; height: 0; border-top: 2px solid; display: inline-block; }
+.foot { color: var(--muted); font-size: 12.5px; max-width: 75ch; }
+svg text { font-family: var(--mono); }
+</style>
+
+<div class="wrap">
+  <header>
+    <div>
+      <h1>Lift band planner</h1>
+      <p class="note" id="note"></p>
+    </div>
+    <div class="tabs" role="tablist" id="tabs"></div>
+  </header>
+  <main>
+    <section class="panel stage" aria-label="Lift side view">
+      <svg id="lift" role="img" aria-label="Side view of the lift and its bands at the selected angle"></svg>
+      <div class="ctl">
+        <button id="play" type="button">Play</button>
+        <input id="angle" type="range" min="0" step="1" aria-label="Lift angle">
+        <span class="readout" id="readout"></span>
+      </div>
+    </section>
+    <div class="side">
+      <section class="panel" aria-label="Summary">
+        <div class="stats" id="stats"></div>
+      </section>
+      <section class="panel" aria-label="Where the posts go">
+        <h2>Where the posts go (each side)</h2>
+        <div id="groups"></div>
+      </section>
+      <section class="panel chart" aria-label="Motor torque over the travel">
+        <h2>Motor torque over the travel</h2>
+        <svg id="torque" viewBox="0 0 520 270" role="img" aria-label="Torque the motor supplies against lift angle"></svg>
+        <div class="legend">
+          <span><i style="border-color: var(--fg)"></i>with these bands, carrying a piece</span>
+          <span><i style="border-color: var(--muted)"></i>with these bands, empty</span>
+          <span><i style="border-color: var(--tower); border-top-style: dashed"></i>no bands, carrying a piece</span>
+          <span><i style="border-color: var(--bad); border-top-style: dotted"></i>motor stall</span>
+        </div>
+      </section>
+    </div>
+  </main>
+  <p class="foot">Side view, front of the robot to the right. Sensor angle is the lift rotation sensor's reading (0 = fully down).
+    Torque is at the lift: positive means the motor has to lift, negative means the bands pull it up and the motor holds it down.
+    Robustness is the worst load with any one post 0.5 in off its hole. Bands mirror on the other side.
+    A triangle assumes the band slides round its posts: give the corners smooth spacers.</p>
+</div>
+
+<script>
+const DATA = /*__DATA__*/null;
+(function () {
+  const D = DATA, K = D.theta_deg.length, NS = "http://www.w3.org/2000/svg";
+  const COLORS = ["var(--g1)", "var(--g2)", "var(--g3)"], TAGS = ["A", "B", "C"];
+  let li = 0, fi = Math.round((K - 1) * 0.45), playing = null, dir = 1;
+
+  const $ = (id) => document.getElementById(id);
+  const fmt = (v, d = 0) => (Math.abs(v) < 0.05 && d === 0 ? "0" : v.toFixed(d));
+  const pct = (tq) => 100 * Math.abs(tq) / D.stall;
+  const sev = (p) => (p <= 40 ? "good" : p <= 75 ? "warn" : "bad");
+  const sevText = { good: "comfortable", warn: "tight", bad: "stalls" };
+
+  $("note").textContent = D.band_note + ". Payload " + D.payload_lb.toFixed(2) + " lb.";
+
+  // ---------------------------------------------------------------- tabs
+  D.layouts.forEach((L, i) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "tab"); b.id = "tab-" + i; b.textContent = L.name;
+    b.addEventListener("click", () => { li = i; draw(); });
+    $("tabs").appendChild(b);
+  });
+
+  // ---------------------------------------------------------------- side view
+  const all = [];
+  D.members.forEach((m) => { all.push(...m.a, ...m.b); });
+  D.layouts.forEach((L) => L.groups.forEach((g) => g.posts.forEach((p) => all.push(...p.pos))));
+  const xs = all.map((p) => p[0]), zs = all.map((p) => p[1]);
+  const pad = 1.6, x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad;
+  const z0 = Math.min(...zs) - pad, z1 = Math.max(...zs) + pad;
+  const lift = $("lift");
+  lift.setAttribute("viewBox", `${x0} ${-z1} ${x1 - x0} ${z1 - z0}`);
+  const P = (p) => `${p[0]},${-p[1]}`;
+  const el = (tag, attrs, parent) => {
+    const e = document.createElementNS(NS, tag);
+    for (const k in attrs) e.setAttribute(k, attrs[k]);
+    (parent || lift).appendChild(e);
+    return e;
+  };
+  const sw = (x1 - x0) / 520;   // one screen pixel, roughly, in drawing inches
+
+  function drawGrid() {
+    const g = el("g", {});
+    for (let x = Math.ceil(x0); x <= x1; x++) el("line", { x1: x, x2: x, y1: -z1, y2: -z0, stroke: "var(--grid)", "stroke-width": sw }, g);
+    for (let z = Math.ceil(z0); z <= z1; z++) el("line", { x1: x0, x2: x1, y1: -z, y2: -z, stroke: "var(--grid)", "stroke-width": sw }, g);
+    const s = el("g", {}, g);   // 1 in scale bar
+    const sx = x0 + 0.6, sz = z0 + 0.6;
+    el("line", { x1: sx, x2: sx + 1, y1: -sz, y2: -sz, stroke: "var(--muted)", "stroke-width": 2 * sw }, s);
+    const t = el("text", { x: sx + 1.2, y: -sz + 0.12, "font-size": 0.38, fill: "var(--muted)" }, s);
+    t.textContent = "1 in";
+  }
+
+  function drawLift() {
+    while (lift.firstChild) lift.removeChild(lift.firstChild);
+    drawGrid();
+    const L = D.layouts[li];
+    // post paths over the whole travel
+    L.groups.forEach((g, gi) => {
+      g.posts.forEach((p) => {
+        el("polyline", { points: p.pos.map(P).join(" "), fill: "none", stroke: COLORS[gi % 3],
+          "stroke-width": 1.2 * sw, "stroke-dasharray": `${3 * sw} ${3 * sw}`, opacity: 0.55 });
+      });
+    });
+    // gear keep-outs
+    D.keepouts.forEach((k) => {
+      const c = k.c[fi];
+      el("circle", { cx: c[0], cy: -c[1], r: k.r, fill: "none", stroke: "var(--tower)", "stroke-width": sw, "stroke-dasharray": `${4 * sw} ${3 * sw}` });
+    });
+    // linkage
+    D.members.forEach((m) => {
+      const tower = m.link === "chassis";
+      el("line", { x1: m.a[fi][0], y1: -m.a[fi][1], x2: m.b[fi][0], y2: -m.b[fi][1],
+        stroke: tower ? "var(--tower)" : "var(--frame)", "stroke-width": (tower ? 0.42 : 0.3),
+        "stroke-linecap": "round", opacity: tower ? 0.7 : 0.9 });
+    });
+    for (const name in D.pivots) {
+      const p = D.pivots[name][fi];
+      el("circle", { cx: p[0], cy: -p[1], r: 0.1, fill: "var(--panel)", stroke: "var(--frame)", "stroke-width": 1.5 * sw });
+    }
+    // bands, thickness by tension
+    const tmax = Math.max(1, ...D.layouts.flatMap((l) => l.groups.flatMap((g) => g.tension)));
+    L.groups.forEach((g, gi) => {
+      const pts = g.posts.map((p) => p.pos[fi]), t = g.tension[fi];
+      // two posts: out and back along one line; three: a closed triangle
+      el(pts.length > 2 ? "polygon" : "polyline", { points: pts.map(P).join(" "), fill: "none",
+        stroke: COLORS[gi % 3], "stroke-width": 0.06 + 0.3 * (t / tmax), "stroke-linecap": "round",
+        "stroke-linejoin": "round", opacity: t > 0 ? 0.85 : 0.3 });
+      pts.map((p, k) => [TAGS[k], p]).forEach(([tag, p]) => {
+        el("circle", { cx: p[0], cy: -p[1], r: 0.17, fill: COLORS[gi % 3], stroke: "var(--panel)", "stroke-width": 2 * sw });
+        const lbl = el("text", { x: p[0] + 0.28, y: -p[1] - 0.2, "font-size": 0.42, fill: "var(--fg)", "font-weight": 500 });
+        lbl.textContent = tag + (gi + 1);
+      });
+    });
+  }
+
+  // ---------------------------------------------------------------- torque chart
+  const T = $("torque"), W = 520, H = 270, M = { l: 44, r: 12, t: 10, b: 30 };
+  const sx = D.sensor_deg, xmax = sx[K - 1];
+  function scales(L) {
+    const vals = [...L.loaded, ...L.empty, ...D.unbanded_loaded, D.stall];
+    let lo = Math.min(-10, ...vals), hi = Math.max(...vals) + 6;
+    lo = Math.floor(lo / 20) * 20; hi = Math.ceil(hi / 20) * 20;
+    return { X: (v) => M.l + (v / xmax) * (W - M.l - M.r), Y: (v) => M.t + (hi - v) / (hi - lo) * (H - M.t - M.b), lo, hi };
+  }
+  function line(parent, X, Y, ys, attrs) {
+    const d = ys.map((y, i) => `${i ? "L" : "M"}${X(sx[i]).toFixed(1)},${Y(y).toFixed(1)}`).join("");
+    el("path", Object.assign({ d, fill: "none" }, attrs), parent);
+  }
+  function drawChart() {
+    while (T.firstChild) T.removeChild(T.firstChild);
+    const L = D.layouts[li], { X, Y, lo, hi } = scales(L);
+    for (let v = lo; v <= hi; v += 20) {
+      el("line", { x1: M.l, x2: W - M.r, y1: Y(v), y2: Y(v), stroke: v === 0 ? "var(--line)" : "var(--grid)", "stroke-width": v === 0 ? 1.2 : 1 }, T);
+      const t = el("text", { x: M.l - 6, y: Y(v) + 4, "text-anchor": "end", "font-size": 10.5, fill: "var(--muted)" }, T);
+      t.textContent = v;
+    }
+    for (let v = 0; v <= xmax; v += 20) {
+      const t = el("text", { x: X(v), y: H - 12, "text-anchor": "middle", "font-size": 10.5, fill: "var(--muted)" }, T);
+      t.textContent = v + "°";
+    }
+    const yl = el("text", { x: 12, y: M.t + 4, "font-size": 10.5, fill: "var(--muted)" }, T);
+    yl.textContent = "in·lb";
+    const xl = el("text", { x: W - M.r, y: H - 1, "text-anchor": "end", "font-size": 10.5, fill: "var(--muted)" }, T);
+    xl.textContent = "sensor angle";
+    [D.stall, -D.stall].forEach((s) => {
+      if (s >= lo && s <= hi) el("line", { x1: M.l, x2: W - M.r, y1: Y(s), y2: Y(s), stroke: "var(--bad)", "stroke-width": 1.2, "stroke-dasharray": "2 3" }, T);
+    });
+    line(T, X, Y, D.unbanded_loaded, { stroke: "var(--tower)", "stroke-width": 1.6, "stroke-dasharray": "5 4" });
+    line(T, X, Y, L.empty, { stroke: "var(--muted)", "stroke-width": 1.6 });
+    line(T, X, Y, L.loaded, { stroke: "var(--fg)", "stroke-width": 2.2 });
+    el("line", { x1: X(sx[fi]), x2: X(sx[fi]), y1: M.t, y2: H - M.b, stroke: "var(--g1)", "stroke-width": 1.2 }, T);
+    el("circle", { cx: X(sx[fi]), cy: Y(L.loaded[fi]), r: 3.5, fill: "var(--fg)" }, T);
+    el("circle", { cx: X(sx[fi]), cy: Y(L.empty[fi]), r: 3, fill: "var(--muted)" }, T);
+  }
+
+  // ---------------------------------------------------------------- build sheet
+  const wrapsText = (w) => ["", "single wrap", "double wrap", "triple wrap"][w] || w + " wraps";
+  function drawSheet() {
+    const L = D.layouts[li];
+    const robust = L.robust == null ? "—" : L.robust.toFixed(0) + "%";
+    const stats = [
+      ["Worst load, carrying a piece", L.worst_loaded.toFixed(0) + "%", sev(L.worst_loaded)],
+      ["Worst load, empty", L.worst_empty.toFixed(0) + "%", sev(L.worst_empty)],
+      ["With a post 0.5 in off", robust, L.robust == null ? null : sev(L.robust)],
+      ["Band stretch range", L.groups.length ? `${L.stretch[0].toFixed(2)}–${L.stretch[1].toFixed(2)}×` : "—",
+        !L.groups.length ? null : (L.stretch[0] < 1.1 ? "bad" : L.stretch[1] > 2.9 ? "warn" : "good")],
+    ];
+    $("stats").innerHTML = "";
+    stats.forEach(([k, v, s]) => {
+      const d = document.createElement("div"); d.className = "stat";
+      const chip = s ? `<span class="chip ${s}">${k.startsWith("Band") ? (s === "bad" ? "goes slack" : s === "warn" ? "near limit" : "ok") : sevText[s]}</span>` : "";
+      d.innerHTML = `<span class="k">${k}</span><span class="v">${v}${chip}</span>`;
+      $("stats").appendChild(d);
+    });
+    const G = $("groups"); G.innerHTML = "";
+    if (!L.groups.length) { G.textContent = "No bands."; return; }
+    L.groups.forEach((g, gi) => {
+      const d = document.createElement("div"); d.className = "group";
+      const shape = g.posts.length > 2 ? ", looped round all three posts" : "";
+      d.innerHTML = `<div class="ghead"><span class="swatch" style="background:${COLORS[gi % 3]}"></span>
+          Group ${gi + 1}: ${g.per_side} × ${g.band} per side, ${wrapsText(g.wraps)}${shape}</div>` +
+        g.posts.map((p, k) => `<div class="post"><span class="tag">${TAGS[k]}${gi + 1}</span><span><span class="part">${p.part}</span> · <span class="where">${p.text}</span></span></div>`).join("") +
+        `<div class="live" id="live-${gi}"></div>`;
+      G.appendChild(d);
+    });
+  }
+  function drawLive() {
+    const L = D.layouts[li];
+    L.groups.forEach((g, gi) => {
+      const e = $("live-" + gi);
+      if (e) e.textContent = `here: stretch ${g.stretch[fi].toFixed(2)}×, ${g.tension[fi].toFixed(1)} lbf, helps ${fmt(-g.torque[fi])} in·lb`;
+    });
+    const t = L.loaded[fi], e = L.empty[fi];
+    $("readout").innerHTML = `sensor <b>${sx[fi].toFixed(0)}°</b> · θ ${D.theta_deg[fi].toFixed(0)}° · motor <b>${fmt(t)}</b> in·lb loaded (${pct(t).toFixed(0)}%), ${fmt(e)} empty`;
+  }
+
+  // ---------------------------------------------------------------- wiring
+  const slider = $("angle");
+  slider.max = K - 1;
+  slider.addEventListener("input", () => { fi = +slider.value; frame(); });
+  function frame() { slider.value = fi; drawLift(); drawChart(); drawLive(); }
+  function draw() {
+    [...$("tabs").children].forEach((b, i) => b.setAttribute("aria-selected", i === li ? "true" : "false"));
+    drawSheet(); frame();
+  }
+  $("play").addEventListener("click", () => {
+    if (playing) { clearInterval(playing); playing = null; $("play").textContent = "Play"; return; }
+    $("play").textContent = "Pause";
+    playing = setInterval(() => {
+      if (fi + dir > K - 1 || fi + dir < 0) dir = -dir;
+      fi += dir; frame();
+    }, 45);
+  });
+  draw();
+})();
+</script>
