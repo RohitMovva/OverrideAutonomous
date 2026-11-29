@@ -1,4 +1,4 @@
-"""LIFTCTL and CLAWCTL lines (robot4, the 2026-11-28 rebuild) as time series.
+"""LIFTCTL, CLAWCTL and DIFFCTL lines (robot4, the 2026-11-28 rebuild) as time series.
 
 Firmware format strings, copied from the C++ (tests/test_liftctl.py renders them from the
 source files and checks the patterns here accept them):
@@ -9,6 +9,12 @@ source files and checks the patterns here accept them):
       (measMv..motDeg added for tools/lift_banding/from_logs.py; older robot4 lines lack them)
   src/hardware/claw.cpp  Claw::log_state():
       "CLAWCTL state=%s closed=%d clamp=%d tower=%d roller=%d armed=%d lift=%.1f"
+  src/hardware/differential.cpp  Differential::log_state():
+      "DIFFCTL owner=%s cmd1=%d cmd2=%d mv1=%d mv2=%d rpm1=%.1f rpm2=%.1f "
+      "ma1=%d ma2=%d t1=%.3f t2=%.3f deg1=%.1f deg2=%.1f"
+
+From the differential (2026-11-29) on, LIFTCTL's motor fields are the lift side of the
+two differential motors: mean voltage / speed / position, summed current and torque.
 
 The old robot's lift stream (LIFTDBG) is lift_parser.py's.
 """
@@ -56,10 +62,23 @@ class ClawSample:
 
 
 @dataclass
+class DiffSample:
+    t: float
+    owner: str          # NONE / LIFT / INTAKE / TURN
+    cmd: tuple          # (M1, M2) commanded mV
+    mv: tuple           # applied mV
+    rpm: tuple
+    ma: tuple
+    torque_nm: tuple
+    deg: tuple
+
+
+@dataclass
 class LiftLog:
     robot: str
     lift: list
     claw: list
+    diff: list = None
 
 
 def _fields(msg: str) -> dict:
@@ -73,7 +92,7 @@ def _num(d: dict, key: str) -> float:
 def parse_lift_log(path: str | Path) -> LiftLog:
     """Every LIFTCTL / CLAWCTL line in one log, with the log's robot id."""
     robot = "planes"
-    lift, claw = [], []
+    lift, claw, diff = [], [], []
     with open(path, "r", encoding="utf-8", errors="replace") as fh:
         for raw in fh:
             m = LINE_RE.match(raw.strip())
@@ -94,11 +113,16 @@ def parse_lift_log(path: str | Path) -> LiftLog:
                     t=t, state=d.get("state", "?"), closed=_num(d, "closed") == 1,
                     clamp_mm=_num(d, "clamp"), tower_mm=_num(d, "tower"), roller_mv=_num(d, "roller"),
                     armed=_num(d, "armed") == 1, lift=_num(d, "lift")))
+            elif msg.startswith("DIFFCTL "):
+                d = _fields(msg)
+                pair = lambda k: (_num(d, k + "1"), _num(d, k + "2"))  # noqa: E731
+                diff.append(DiffSample(t=t, owner=d.get("owner", "?"), cmd=pair("cmd"), mv=pair("mv"),
+                                       rpm=pair("rpm"), ma=pair("ma"), torque_nm=pair("t"), deg=pair("deg")))
             elif msg.startswith("ROBOT "):
                 rm = ROBOT_LINE_RE.match(msg)
                 if rm:
                     robot = rm.group(1)
-    return LiftLog(robot, lift, claw)
+    return LiftLog(robot, lift, claw, diff)
 
 
 def sweeps(samples: list, gap_s: float = 0.5) -> list[list]:

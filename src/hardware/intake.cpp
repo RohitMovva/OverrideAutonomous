@@ -1,8 +1,8 @@
 #include "hardware/intake.hpp"
 #include "utilities/logger.hpp"
 
-Intake::Intake(pros::MotorGroup &motors)
-    : motors_(motors)
+Intake::Intake(Differential &differential)
+    : diff_(differential)
 {
 }
 
@@ -16,16 +16,18 @@ void Intake::set_state(int state)
 
 void Intake::update()
 {
+    // Differential::intake_voltage does nothing while the lift owns the motors or a
+    // roller turn is running, so the commanded state simply waits for them
     switch (state_)
     {
     case 1:
-        motors_.move_voltage(MAX_VOLTAGE);
+        diff_.intake_voltage(MAX_VOLTAGE);
         break;
     case 2:
-        motors_.move_voltage(-MAX_VOLTAGE);
+        diff_.intake_voltage(-MAX_VOLTAGE);
         break;
     default:
-        motors_.move_voltage(0);
+        diff_.intake_voltage(0);
         break;
     }
 }

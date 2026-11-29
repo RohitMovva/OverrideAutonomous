@@ -95,9 +95,9 @@ static bool tareDriveEncodersBlocking(pros::MotorGroup &left, pros::MotorGroup &
 // Smart ports (2026-11-28 rebuild). Directions marked PLACEHOLDER are guesses: a negative
 // port reverses that device. ADI: A = flipper, B = claw piston. 21 is the radio.
 //
-//   1 right distance    2 back distance     3 lift rotation     4 roller motor
+//   1 right distance    2 back distance     3 lift rotation     4 (free)
 //   5 left claw motor   6 tower distance    7 clamp distance    8 right claw motor
-//   9 lift motor       10 left distance    11 intake           12 L 11W
+//   9 differential M1  10 left distance    11 differential M2  12 L 11W
 //  13 L 5.5W           14 L 11W            15 left odom pod    16 right odom pod
 //  17 R 11W            18 R 5.5W           19 R 11W            20 IMU
 bool skills = false;
@@ -107,15 +107,13 @@ pros::Controller master(pros::E_CONTROLLER_MASTER);
 pros::MotorGroup left_mg({-12, -13, -14});
 pros::MotorGroup right_mg({17, 18, 19});
 
-/// One 11W, red cartridge, 12T -> 48T into the bottom linkage.
-pros::Motor lift_motor(-9, pros::v5::MotorGears::red);
+/// The differential shared by the lift and the intake (+ roller): two 11W motors, same
+/// direction = lift (12T -> 48T to the crank, as before), opposite = intake. Cartridge
+/// and directions PLACEHOLDER: check them in the order Differential's header gives.
+pros::Motor diff_m1(-9, pros::v5::MotorGears::red);
+pros::Motor diff_m2(-11, pros::v5::MotorGears::red);
 /// On the six-bar / four-bar linkage
 pros::Rotation lift_rotation(-3);
-
-/// Intake, one 5.5W.
-pros::MotorGroup intake_motors({-11});
-/// Roller mech, one 5.5W; Y turns it 180 deg (no optical sensor for now).
-pros::Motor roller_motor(-4, pros::v5::MotorGears::green);
 
 /// ADI A
 EnhancedDigitalOut flipper_piston(1, false);
@@ -157,11 +155,12 @@ DistanceResetOdometry::DistanceSensor back_sensor(&back_distance_sensor, BACK_DI
 DistanceResetOdometry::DistanceSensor left_sensor(&left_distance_sensor, LEFT_DISTANCE_ALONG, LEFT_DISTANCE_ACROSS);
 DistanceResetOdometry::DistanceSensor right_sensor(&right_distance_sensor, RIGHT_DISTANCE_ALONG, RIGHT_DISTANCE_ACROSS);
 
-Lift lift(lift_motor, lift_rotation);
+Differential differential(diff_m1, diff_m2);
+Lift lift(differential, lift_rotation);
 Claw claw(claw_rollers, claw_piston, claw_clamp_sensor, claw_tower_sensor, lift);
-Intake intake(intake_motors);
+Intake intake(differential);
 Flipper flipper(flipper_piston);
-RollerMech roller_mech(roller_motor);
+RollerMech roller_mech(differential);
 
 Trajectory trajectory;
 
@@ -330,9 +329,9 @@ void initialize()
     logger->log("init: imu.reset issued, usedHeap=%d", mallinfo().uordblks);
     logger->flush();
 
+    differential.initialize();
     lift.initialize();
     claw.initialize();
-    roller_mech.initialize();
 
     logger->log("init: lift.initialize done, usedHeap=%d", mallinfo().uordblks);
     logger->flush();
@@ -363,7 +362,7 @@ void initialize()
         Config::KS_ANGULAR, Config::KV_ANGULAR,
         Config::KA_DECEL);
 
-    robot = new Robot(&left_mg, &right_mg, &imu_sensor, &master, drive_controller, ramsete_controller, std::move(localization), &intake, &lift, &claw, &roller_mech, &flipper);
+    robot = new Robot(&left_mg, &right_mg, &imu_sensor, &master, drive_controller, ramsete_controller, std::move(localization), &intake, &lift, &claw, &roller_mech, &flipper, &differential);
     robot->setImuBiasEstimator(&imu_bias);
     logger->log("init: robot created, usedHeap=%d", mallinfo().uordblks);
     logger->flush();
@@ -523,8 +522,9 @@ void opcontrol()
             lcdDebugPrint(1, "Lift %s %.1f deg -> %.1f", Lift::state_name(lift.state()),
                           lift.get_position(), lift.target());
             lcdDebugPrint(2, "Lift vel %.0f deg/s  %d mV", lift.get_velocity(), lift.last_mv());
-            lcdDebugPrint(3, "Intake st=%d  roller %s  flipper %s", intake.get_state(),
-                          roller_mech.is_turning() ? "TURN" : "idle", flipper.is_out() ? "OUT" : "in");
+            lcdDebugPrint(3, "Diff %s  intake st=%d  flipper %s",
+                          Differential::owner_name(differential.owner()), intake.get_state(),
+                          flipper.is_out() ? "OUT" : "in");
             lcdDebugPrint(4, "pods L %.1f R %.1f deg", left_pod.get_position() / 100.0,
                           right_pod.get_position() / 100.0);
             if (DRIVER_ODOMETRY && robot)
@@ -587,6 +587,16 @@ void opcontrol()
             lift.sweep();
         }
 
+        // The lift has the differential (moving, holding, or a button held): the intake
+        // can't run, so clear its toggle rather than have it start again underneath the
+        // driver once the lift is back on the bottom
+        if (lift.wants_motors() && intake_state != 0)
+        {
+            intaking = false;
+            intake_state = 0;
+            intake.set_state(0);
+        }
+
         // ------------- CLAW: R2 toggles (overrides the auto-clamp), DOWN scores -------------
         if (master.get_digital_new_press(DIGITAL_R2))
             claw.toggle();
@@ -599,9 +609,13 @@ void opcontrol()
         if (master.get_digital_new_press(DIGITAL_B))
             flipper.fire();
 
-        intake.update();
-        claw.update(); // before the lift: the score macro commands it for this tick
+        // Order matters: the claw's score macro commands the lift, the lift claims or
+        // releases the differential, the intake drives it only if released, and the
+        // differential finishes a roller turn and logs
+        claw.update();
         lift.update();
+        intake.update();
+        differential.update();
         flipper.update();
 
         // Work time this iteration (excludes the 10 ms sleep)

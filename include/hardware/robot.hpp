@@ -80,11 +80,12 @@ private:
     uint32_t m_rowIndex = 0;
 
 
-    Intake *m_intake;         ///< Intake (and, for now, the roller motor with it)
+    Intake *m_intake;         ///< Intake: the differential's intake side
     Lift *m_lift;             ///< Six-bar / four-bar lift on its own motor
     Claw *m_claw;             ///< Claw on the lift (piston, rollers, clamp + tower sensors); may be null
     RollerMech *m_roller;     ///< Field roller spinner (route `roller` slot); may be null
     Flipper *m_flipper;       ///< Flipper piston (route `flipper` slot), ticked to retract; may be null
+    Differential *m_differential; ///< Shared by lift and intake; ticked after both; may be null
 
     /**
      * @brief Process a trajectory point from the trajectory
@@ -136,6 +137,8 @@ public:
      *             score macro commands the lift); routes drive it with lift_state codes.
      * @param roller Pointer to the roller mech, or null for none (route `roller` slot)
      * @param flipper Pointer to the flipper, or null for none (route `flipper` slot)
+     * @param differential The lift / intake differential, or null for none. Ticked
+     *             after the lift and intake each tick (finishes roller turns, logs).
      *
      * @pre All pointer parameters must be valid and properly initialized
      * @post Robot is fully initialized and ready for autonomous operation
@@ -153,7 +156,8 @@ public:
           Lift *lift,
           Claw *claw = nullptr,
           RollerMech *roller = nullptr,
-          Flipper *flipper = nullptr);
+          Flipper *flipper = nullptr,
+          Differential *differential = nullptr);
 
     /**
      * @brief Destructor for Robot class

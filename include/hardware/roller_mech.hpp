@@ -1,38 +1,35 @@
 #pragma once
 
-#include "pros/motors.hpp"
+#include "hardware/differential.hpp"
 
 /**
- * @brief Field roller spinner on its own 5.5W motor, driver-triggered.
+ * @brief Field roller spinner, geared to the intake side of the differential.
  *
- * TEMPORARY: the optical sensor is out (no smart port left), so there is no automatic
- * colour seeking. Each @ref half_turn turns the motor a further TURN_DEG under the motor's
- * own position control. Presses stack: a press while still turning adds another TURN_DEG
- * to the target instead of restarting from where the motor is.
+ * Driver-triggered (no optical sensor for now): each @ref half_turn turns the roller a
+ * further 180 deg by turning the intake side MOTOR_DEG_PER_HALF_TURN (the intake turns
+ * with it). Presses stack while a turn is running. Like the intake it never takes the
+ * motors from the lift: a press while the lift owns them is refused and logged.
  *
  * The automatic version (optical sensor, seek / overrun / lockout) is in git history
- * (tag planes-bot-final, src/hardware/roller_mech.cpp) for when the port comes back.
+ * (tag planes-bot-final, src/hardware/roller_mech.cpp) for when a port comes back.
  */
 class RollerMech
 {
 public:
-    /// Motor degrees per press
-    static constexpr double TURN_DEG = 180.0;
-    /// Motor speed for a turn, rpm (the 5.5W motor tops out at 200). TUNE
-    static constexpr int TURN_RPM = 200;
+    /// Intake-side motor degrees (each motor) for 180 deg of roller. PLACEHOLDER: set from
+    /// the roller's gearing to the differential
+    static constexpr double MOTOR_DEG_PER_HALF_TURN = 180.0;
+    /// Motor speed for a turn, cartridge rpm. TUNE
+    static constexpr int TURN_RPM = 100;
 
-    explicit RollerMech(pros::Motor &motor);
+    explicit RollerMech(Differential &differential);
 
-    /// Call once in initialize(): degrees as encoder units, zeroed, holds between turns
-    void initialize();
+    /// Turn the roller a further 180 deg; false (and nothing happens) while the lift owns
+    /// the motors
+    bool half_turn();
 
-    /// Turn a further TURN_DEG
-    void half_turn();
-
-    /// True until the motor reaches the last target
-    bool is_turning() const;
+    bool is_turning() const { return diff_.turning(); }
 
 private:
-    pros::Motor &motor_;
-    double target_deg_ = 0.0;
+    Differential &diff_;
 };

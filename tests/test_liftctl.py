@@ -49,7 +49,8 @@ def _docstring_formats() -> str:
 
 
 @pytest.mark.parametrize("path, head", [("src/hardware/lift.cpp", "LIFTCTL "),
-                                        ("src/hardware/claw.cpp", "CLAWCTL ")])
+                                        ("src/hardware/claw.cpp", "CLAWCTL "),
+                                        ("src/hardware/differential.cpp", "DIFFCTL ")])
 def test_parser_docstring_matches_the_firmware(path, head):
     cpp = _format((REPO / path).read_text(encoding="utf-8"), head)
     assert _format(_docstring_formats(), head) == cpp, f"{path} changed: update log_analysis/liftctl.py"
@@ -65,10 +66,12 @@ def _write(tmp_path, lines):
 def test_rendered_firmware_lines_parse(tmp_path):
     lift_fmt = _format((REPO / "src/hardware/lift.cpp").read_text(encoding="utf-8"), "LIFTCTL ")
     claw_fmt = _format((REPO / "src/hardware/claw.cpp").read_text(encoding="utf-8"), "CLAWCTL ")
+    diff_fmt = _format((REPO / "src/hardware/differential.cpp").read_text(encoding="utf-8"), "DIFFCTL ")
     lines = [
         "ROBOT id=robot4",
         _render(lift_fmt, ["SWEEP", 42.5, 0.0, 24.1, 0, -3120, 640, 31, -3120, 16.0, 0.412, 170.0]),
         _render(claw_fmt, ["IDLE", 1, 45, 9999, 8000, 0, 42.5]),
+        _render(diff_fmt, ["INTAKE", 12000, -12000, 11800, -11750, 95.0, -94.5, 900, 880, 0.2, 0.19, 360.0, -360.0]),
     ]
     log = liftctl.parse_lift_log(_write(tmp_path, lines))
     assert log.robot == "robot4"
@@ -77,6 +80,8 @@ def test_rendered_firmware_lines_parse(tmp_path):
     assert (s.meas_mv, s.rpm, s.torque_nm, s.motor_deg) == (-3120, 16.0, 0.412, 170.0)
     c = log.claw[0]
     assert c.closed and c.clamp_mm == 45 and c.tower_mm == 9999 and not c.armed
+    d = log.diff[0]
+    assert d.owner == "INTAKE" and d.cmd == (12000, -12000) and d.rpm == (95.0, -94.5) and d.deg == (360.0, -360.0)
 
 
 def test_lines_from_before_the_motor_fields_still_parse(tmp_path):

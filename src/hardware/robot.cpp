@@ -127,7 +127,7 @@ namespace
 }
 
 Robot::Robot()
-    : m_leftDrivetrain(nullptr), m_rightDrivetrain(nullptr), m_inertial(nullptr), m_driveController(nullptr), m_ramseteController(nullptr), m_localization(nullptr), m_isFollowingTrajectory(false), m_intake(nullptr), m_lift(nullptr), m_claw(nullptr), m_roller(nullptr), m_flipper(nullptr)
+    : m_leftDrivetrain(nullptr), m_rightDrivetrain(nullptr), m_inertial(nullptr), m_driveController(nullptr), m_ramseteController(nullptr), m_localization(nullptr), m_isFollowingTrajectory(false), m_intake(nullptr), m_lift(nullptr), m_claw(nullptr), m_roller(nullptr), m_flipper(nullptr), m_differential(nullptr)
 {
     // Default constructor initializes all pointers to null
     // Robot will not be functional until proper initialization
@@ -144,8 +144,9 @@ Robot::Robot(pros::MotorGroup *leftDrivetrain,
              Lift *lift,
              Claw *claw,
              RollerMech *roller,
-             Flipper *flipper)
-    : m_leftDrivetrain(leftDrivetrain), m_rightDrivetrain(rightDrivetrain), m_controller(controller), m_inertial(inertial), m_driveController(driveController), m_ramseteController(ramseteController), m_localization(std::move(localization)), m_isFollowingTrajectory(false),m_intake(intake), m_lift(lift), m_claw(claw), m_roller(roller), m_flipper(flipper)
+             Flipper *flipper,
+             Differential *differential)
+    : m_leftDrivetrain(leftDrivetrain), m_rightDrivetrain(rightDrivetrain), m_controller(controller), m_inertial(inertial), m_driveController(driveController), m_ramseteController(ramseteController), m_localization(std::move(localization)), m_isFollowingTrajectory(false),m_intake(intake), m_lift(lift), m_claw(claw), m_roller(roller), m_flipper(flipper), m_differential(differential)
 {
     // Validate all pointer parameters
     if (!leftDrivetrain)
@@ -795,15 +796,13 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
         if (m_localization){
             m_localization->update();
         }
-        if (m_intake)
-        {
-            m_intake->update();
-        }
         if (m_flipper)
         {
             m_flipper->update();
         }
-        // The claw before the lift: its score macro commands the lift for this tick
+        // Order matters: the claw's score macro commands the lift, the lift claims or
+        // releases the differential, the intake drives it only if released, and the
+        // differential finishes a roller turn and logs
         if (m_claw)
         {
             m_claw->update();
@@ -811,6 +810,14 @@ bool Robot::followTrajectory(Trajectory &trajectory, std::optional<Pose> start_p
         if (m_lift)
         {
             m_lift->update();
+        }
+        if (m_intake)
+        {
+            m_intake->update();
+        }
+        if (m_differential)
+        {
+            m_differential->update();
         }
 
         // Odometry hold: with no valid sensor baseline the pose is frozen, and following
@@ -978,13 +985,17 @@ bool Robot::waitForLift(uint32_t timeout_ms)
             m_claw->update();
         }
         m_lift->update();
-        if (m_localization)
-        {
-            m_localization->update();
-        }
         if (m_intake)
         {
             m_intake->update();
+        }
+        if (m_differential)
+        {
+            m_differential->update();
+        }
+        if (m_localization)
+        {
+            m_localization->update();
         }
 
         // Checked AFTER the first update() so the settle test reads targets the lift

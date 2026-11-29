@@ -1,16 +1,20 @@
 #ifndef LIFT_HPP
 #define LIFT_HPP
 
-#include "pros/motors.hpp"
+#include "hardware/differential.hpp"
 #include "pros/rotation.hpp"
 #include <cstdint>
 
 /**
  * @brief Six-bar lift with a four-bar on top, driven through a linkage at the bottom of
- *        the robot by one 11W motor (red cartridge, 12T -> 48T).
+ *        the robot by the lift side of the differential (two 11W motors turning the
+ *        same way, 12T -> 48T to the crank).
  *
  *  COMPONENTS
- *   - Motor: drives the bottom linkage. Owns nothing else and shares with nothing.
+ *   - Differential: the lift owns its motors whenever it is not resting on the bottom
+ *     (see Differential, OWNERSHIP). Resting there (HOME) it releases them so the
+ *     intake and roller can run. If the lift then drifts more than HOME_DRIFT_DEG off
+ *     the bottom (bands lifting it), it takes the motors back and returns.
  *   - Rotation sensor: on the joint between the six-bar and the four-bar. Zeroed in
  *     @ref initialize with the lift fully down, so every angle in this class is the
  *     sensor's degrees above the bottom. Raising the lift must raise the reading; if it
@@ -29,7 +33,7 @@
  *     where it came to rest (HOLD).
  *   - Auton: @ref move_to runs to an angle under PID (MOVE), then holds there once it
  *     has been within TOLERANCE_DEG for SETTLE_MS. @ref return_home is move_to(0),
- *     which ends resting on the bottom (HOME) with HOME_REST_MV instead of holding.
+ *     which ends resting on the bottom (HOME), motors released, instead of holding.
  *   - HOLD is a PD loop (plus a small integral) on the rotation sensor, limited to
  *     HOLD_MAX_MV.
  *
@@ -52,7 +56,7 @@ class Lift
 public:
     enum class State
     {
-        HOME,     ///< resting on the bottom stop at HOME_REST_MV
+        HOME,     ///< resting on the bottom stop, differential released
         HOLD,     ///< holding hold_target_deg_ under PID
         MANUAL,   ///< driver is holding L1 or L2
         STOPPING, ///< driver let go: slewing to zero, waiting for the lift to slow down
@@ -102,8 +106,8 @@ public:
 
     /// At or below this angle, a move to the bottom rests instead of holding
     static constexpr double HOME_TOLERANCE_DEG = 2.0;
-    /// Voltage while resting on the bottom; negative presses down. 0 lets the motor rest.
-    static constexpr int HOME_REST_MV = 0;
+    /// Resting (motors released), a lift this far off the bottom is taken back down
+    static constexpr double HOME_DRIFT_DEG = 5.0;
 
     /// LIFTCTL line period while the lift holds or rests
     static constexpr uint32_t LOG_PERIOD_MS = 100;
@@ -119,8 +123,13 @@ public:
     static constexpr int SWEEP_CYCLES = 2;
     /// A sweep that has not finished after this long holds where it is
     static constexpr uint32_t SWEEP_TIMEOUT_MS = 30000;
+    /// Sweeping, a lift slower than this (cartridge rpm) for SWEEP_STALL_MS has stalled:
+    /// rising, it turns back down there (the down pass is the half the banding fit needs);
+    /// falling, the sweep ends. Boot 0255 sat 4 s at the current limit without this.
+    static constexpr double SWEEP_STALL_RPM = 2.0;
+    static constexpr uint32_t SWEEP_STALL_MS = 300;
 
-    Lift(pros::Motor &motor, pros::Rotation &rotation);
+    Lift(Differential &differential, pros::Rotation &rotation);
 
     /// Call once in initialize(), with the lift fully down: zeroes the rotation sensor
     void initialize();
@@ -153,6 +162,9 @@ public:
     bool is_busy() const { return !is_settled(); }
     /// Resting on the bottom
     bool is_home() const { return state_ == State::HOME; }
+    /// The lift has the differential's motors this tick, or will on its next update()
+    /// (a button held). The intake and roller wait while this is true.
+    bool wants_motors() const { return state_ != State::HOME || manual_mv_ != 0; }
 
     /// Rotation sensor angle, degrees above the bottom
     double get_position() const;
@@ -176,7 +188,7 @@ private:
     int manual_mv(int requested_mv, double pos) const;
     void log_state(double pos, double vel, int desired_mv);
 
-    pros::Motor &motor_;
+    Differential &diff_;
     pros::Rotation &rotation_;
 
     State state_ = State::HOME;
@@ -194,6 +206,7 @@ private:
     int sweep_dir_ = 1;            ///< +1 rising, -1 falling
     int sweep_cycle_ = 0;          ///< completed up-and-down passes
     uint32_t sweep_pause_until_ = 0;
+    uint32_t sweep_stall_since_ = 0; ///< 0 = not stalled
     uint32_t last_log_ms_ = 0;
     /// Filtered speed estimate (deg/s) and the angle / time it was last updated from
     double vel_est_ = 0.0;
