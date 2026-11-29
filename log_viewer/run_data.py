@@ -159,6 +159,7 @@ class RunData:
     build_epoch: int | None = None
     end_reason: str | None = None  # parser.Run.end_reason
     end_t: float | None = None  # when it ended, cursor time
+    robot: str = "planes"  # parser.Run.robot: whose constants and geometry the metrics use
     #: free-form per-run scratch for lanes and panels (see Lane.prepare); not cached
     extras: dict = field(default_factory=dict, compare=False, repr=False)
 
@@ -362,6 +363,7 @@ def build_run_data(run: Run, key: RunKey, log_path: Path) -> RunData:
         build_stamp=run.build_stamp, build_epoch=run.build_epoch,
         end_reason=run.end_reason,
         end_t=(run.end_t - t0) if run.end_t is not None else None,
+        robot=run.robot,
     )
 
 
@@ -466,7 +468,7 @@ class RunCache:
                 "actions": r.actions, "resets": r.resets, "warnings": r.warnings,
                 "errors": r.errors, "metrics": r.metrics, "build_config": r.build_config,
                 "build_stamp": r.build_stamp, "build_epoch": r.build_epoch,
-                "end_reason": r.end_reason, "end_t": r.end_t,
+                "end_reason": r.end_reason, "end_t": r.end_t, "robot": r.robot,
                 "arrays": sorted(r.arrays)})
             for name, arr in r.arrays.items():
                 arrays[f"r{i}__{name}"] = arr
@@ -494,7 +496,8 @@ class RunCache:
                     errors=[tuple(e) for e in m["errors"]],
                     metrics=metrics, build_config=m["build_config"],
                     build_stamp=m.get("build_stamp"), build_epoch=m.get("build_epoch"),
-                    end_reason=m.get("end_reason"), end_t=m.get("end_t")))
+                    end_reason=m.get("end_reason"), end_t=m.get("end_t"),
+                    robot=m.get("robot", "planes")))
             return runs
 
     def clear(self) -> None:

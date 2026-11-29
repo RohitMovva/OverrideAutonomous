@@ -718,7 +718,8 @@ def encoder_disagreement(run: Run) -> dict:
     See ``_side_disagreement`` for the meaning of each field. Requires
     'Left/Right Positions' lines; returns n=0 per side for logs without them.
     """
-    motors = profile(run.robot).odom_motors or {}
+    # getattr: the log viewer passes light stand-ins for Run; no robot = the old robot
+    motors = profile(getattr(run, "robot", None)).odom_motors or {}
     return {"left": _side_disagreement(run.ticks, "left_positions", motors.get("L")),
             "right": _side_disagreement(run.ticks, "right_positions", motors.get("R"))}
 
@@ -1078,7 +1079,7 @@ def wall_samples(run: Run, max_beam_deg: float = MAX_BEAM_ANGLE_DEG) -> list[Wal
             if mm < 0 or mm >= 9999:
                 continue
             reading = mm / 25.4
-            est = wall_estimate(tk.pose, sensor, reading, max_beam_deg, run.robot)
+            est = wall_estimate(tk.pose, sensor, reading, max_beam_deg, getattr(run, "robot", None))
             if est is None:
                 continue
             axis, wall, off, implied = est
@@ -1165,11 +1166,12 @@ def reset_agreement(run: Run) -> list[dict]:
             continue
         pose = run.ticks[r.tick_index].pose
         best = None
-        for sensor in profile(run.robot).reset_sensors:
+        for sensor in profile(getattr(run, "robot", None)).reset_sensors:
             vals = [d[sensor] / 25.4 for d in near if 0 <= d.get(sensor, -1) < 9999]
             if not vals:
                 continue
-            est = wall_estimate(pose, sensor, r.sensor_reading_in, max_beam_deg=90.0, robot=run.robot)
+            est = wall_estimate(pose, sensor, r.sensor_reading_in, max_beam_deg=90.0,
+                                robot=getattr(run, "robot", None))
             if est is None or est[0] != r.reset_axis:
                 continue
             gap = abs(median(vals) - r.sensor_reading_in)

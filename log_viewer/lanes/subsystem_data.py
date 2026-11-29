@@ -674,7 +674,7 @@ def _walls(run, la):
         pose = (float(x[i]), float(y[i]), float(th[i])) if np.isfinite(x[i]) else None
         goal = (float(gx[i]), float(gy[i]), float(gth[i])) if np.isfinite(gx[i]) else None
         ticks.append(_Tick(t=float(t[i]), pose=pose, goal=goal, distance_mm=dm or None))
-    fake = SimpleNamespace(ticks=ticks, resets=[])
+    fake = SimpleNamespace(ticks=ticks, resets=[], robot=run.robot)
     samples = la.metrics.wall_samples(fake)
     index = {round(float(v), 6): i for i, v in enumerate(t)}
     out = {"t": t, "sensors": {}}
