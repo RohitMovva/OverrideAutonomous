@@ -33,6 +33,13 @@
  *   - HOLD is a PD loop (plus a small integral) on the rotation sensor, limited to
  *     HOLD_MAX_MV.
  *
+ *  SWEEP (@ref sweep, the driver's UP): banding data. The lift runs at a constant, slow
+ *  SWEEP_RPM under the motor's own velocity control from the bottom to SWEEP_MARGIN_DEG
+ *  under the top and back, SWEEP_CYCLES times, pausing SWEEP_PAUSE_MS at each end, then
+ *  holds. Every angle is crossed once rising and once falling at the same speed, so
+ *  tools/lift_banding/from_logs.py averages the two to cancel friction and is left with
+ *  gravity + band torque. L1 / L2 (or any other command) ends it.
+ *
  *  Every tick the lift moves, and every LOG_PERIOD_MS while it holds or rests, it logs
  *  one LIFTCTL line (see log_state()). The old robot's LIFTDBG lines are a different
  *  stream; tests/log_analysis still reads those from the old logs.
@@ -49,7 +56,8 @@ public:
         HOLD,     ///< holding hold_target_deg_ under PID
         MANUAL,   ///< driver is holding L1 or L2
         STOPPING, ///< driver let go: slewing to zero, waiting for the lift to slow down
-        MOVE      ///< running to move_target_deg_ under PID (auton)
+        MOVE,     ///< running to move_target_deg_ under PID (auton)
+        SWEEP     ///< banding sweep: constant slow speed up and down the travel
     };
 
     /// Motor voltage while the driver holds a button, mV
@@ -100,6 +108,18 @@ public:
     /// LIFTCTL line period while the lift holds or rests
     static constexpr uint32_t LOG_PERIOD_MS = 100;
 
+    /// Sweep speed, cartridge rpm (the crank turns at a quarter of it: 16 rpm = 24 deg/s
+    /// of lift). Slow enough that inertia is a small share of the torque. TUNE
+    static constexpr int SWEEP_RPM = 16;
+    /// The sweep turns back this far short of either end of the travel
+    static constexpr double SWEEP_MARGIN_DEG = 4.0;
+    /// Rest at each end of the sweep, ms
+    static constexpr uint32_t SWEEP_PAUSE_MS = 500;
+    /// Up-and-down passes per sweep
+    static constexpr int SWEEP_CYCLES = 2;
+    /// A sweep that has not finished after this long holds where it is
+    static constexpr uint32_t SWEEP_TIMEOUT_MS = 30000;
+
     Lift(pros::Motor &motor, pros::Rotation &rotation);
 
     /// Call once in initialize(), with the lift fully down: zeroes the rotation sensor
@@ -119,6 +139,8 @@ public:
     void return_home();
     /// Hold where the lift is now, slewing out of whatever it was doing
     void stop();
+    /// Start a banding sweep (see SWEEP above)
+    void sweep();
 
     /// Call every Config::DT ms
     void update();
@@ -164,6 +186,12 @@ private:
     uint32_t in_tolerance_since_ms_ = 0; ///< 0 = not in tolerance
     double integral_mv_ = 0.0;
     int applied_mv_ = 0;
+    /// Last tick commanded the motor directly (sweep velocity control), not through
+    /// apply(): the slew limiter must start from the motor's real voltage next time
+    bool direct_last_tick_ = false;
+    int sweep_dir_ = 1;            ///< +1 rising, -1 falling
+    int sweep_cycle_ = 0;          ///< completed up-and-down passes
+    uint32_t sweep_pause_until_ = 0;
     uint32_t last_log_ms_ = 0;
 };
 

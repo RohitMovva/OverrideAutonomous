@@ -13,6 +13,47 @@ tests/.venv/bin/python tools/lift_banding/banding.py --band 32 --payload 1.0
 tests/.venv/bin/python -m pytest tools/lift_banding -q           # linkage closure + travel checks
 ```
 
+## From robot logs (`from_logs.py`)
+
+Calibrates the model against the lift as built, then recommends bands.
+
+1. Check `installed_bands.json` against the robot: the count, the wraps, and both post
+   holes. It starts as the 2026-11-25 CAD layout.
+2. In driver control, press **UP**. `Lift::sweep` runs the lift slowly up and down its
+   travel twice under the motor's velocity control (L1/L2 stop it). Do one sweep with
+   the claw empty and one holding a piece.
+3. Import the log (`tests/import_logs.py`), then:
+
+```bash
+tests/.venv/bin/python tools/lift_banding/from_logs.py <log> --plot   # tests/output/lift_banding/from_logs.png
+tests/.venv/bin/python tools/lift_banding/from_logs.py <log> --relayout --max-per-side 12
+```
+
+**How it works.** Every LIFTCTL tick in a sweep carries the motor's applied voltage and
+speed. The V5 DC-motor model (stall torque × (V/12 V − rpm/100 rpm) × 4) turns these into
+signed torque at the lift. Each angle is crossed rising and falling at the same speed, so
+the mean of the two passes is the static load and half the difference is friction.
+
+That static load is fitted as `gravity (CAD) + b × installed bands + c`. Here `b` is the
+real band strength relative to the preset. `--fit-gravity` also fits a scale on the CAD
+masses, and works better with both an empty and a loaded sweep.
+
+With the calibrated band, the tool:
+- scores every band count on the installed posts, using the optimizer's cost and the
+  worst % of stall including friction;
+- with `--relayout`, reruns the full post search.
+
+**Cross-checks it prints:**
+- **Rotation sensor:** degrees per crank degree, which should be 1.00. The model puts the
+  sensor where stage 1 meets the middle tower.
+- **Torque:** the motor's own torque estimate against the voltage model.
+
+**Limits:**
+- The sweep stops `SWEEP_MARGIN_DEG` short of `Lift::MAX_ANGLE_DEG`, which is still a
+  placeholder (100°) while the CAD travel is 108.2°. Set it from the robot so the sweep
+  covers the top.
+- Inertia is ignored. At 24°/s it is small, but sweep slowly.
+
 ## Model (`lift_model.json`)
 
 Read from the Onshape assembly on 2026-11-23 through the REST API. Pivots come from

@@ -15,6 +15,7 @@ const char *Lift::state_name(State s)
     case State::MANUAL:   return "MANUAL";
     case State::STOPPING: return "STOPPING";
     case State::MOVE:     return "MOVE";
+    case State::SWEEP:    return "SWEEP";
     }
     return "?";
 }
@@ -31,6 +32,10 @@ void Lift::initialize()
     // COAST: a zero command must not engage the motor's own position hold, which would
     // stop the lift dead at the end of a slew. The hold is ours (HOLD state).
     motor_.set_brake_mode(pros::E_MOTOR_BRAKE_COAST);
+    // Degrees at the cartridge output, for LIFTCTL motDeg: the crank turns a quarter of
+    // it, which cross-checks the rotation sensor (tools/lift_banding/from_logs.py)
+    motor_.set_encoder_units(pros::E_MOTOR_ENCODER_DEGREES);
+    motor_.tare_position();
     state_ = State::HOME;
     state_start_ms_ = pros::millis();
     hold_target_deg_ = 0.0;
@@ -93,6 +98,18 @@ void Lift::stop()
     Logger::getInstance()->log("Lift stop at %.1f deg", get_position());
 }
 
+void Lift::sweep()
+{
+    state_ = State::SWEEP;
+    state_start_ms_ = pros::millis();
+    sweep_dir_ = get_position() < MAX_ANGLE_DEG - SWEEP_MARGIN_DEG ? 1 : -1;
+    sweep_cycle_ = 0;
+    sweep_pause_until_ = 0;
+    Logger::getInstance()->log("Lift sweep: %d cycles at %d rpm between %.1f and %.1f deg, from %.1f deg",
+                               SWEEP_CYCLES, SWEEP_RPM, MIN_ANGLE_DEG + SWEEP_MARGIN_DEG,
+                               MAX_ANGLE_DEG - SWEEP_MARGIN_DEG, get_position());
+}
+
 void Lift::enter_hold(double angle_deg, const char *why)
 {
     hold_target_deg_ = std::clamp(angle_deg, MIN_ANGLE_DEG, MAX_ANGLE_DEG);
@@ -136,6 +153,12 @@ int Lift::pid(double target_deg, double pos, double vel, int max_mv)
 
 void Lift::apply(int desired_mv)
 {
+    if (direct_last_tick_)
+    {
+        // Out of the sweep's velocity control: slew from what the motor really has
+        applied_mv_ = motor_.get_voltage();
+        direct_last_tick_ = false;
+    }
     int next = desired_mv;
     const int prev = applied_mv_;
     const bool same_sign = (prev >= 0 && desired_mv >= 0) || (prev <= 0 && desired_mv <= 0);
@@ -233,9 +256,54 @@ void Lift::update()
     case State::HOME:
         desired = HOME_REST_MV;
         break;
+
+    case State::SWEEP:
+    {
+        if (now - state_start_ms_ >= SWEEP_TIMEOUT_MS)
+        {
+            Logger::getInstance()->logError("Lift sweep TIMED OUT at %.1f deg", pos);
+            direct_last_tick_ = true;
+            enter_hold(pos, "sweep timed out");
+            desired = pid(hold_target_deg_, pos, vel, HOLD_MAX_MV);
+            break;
+        }
+        int rpm = 0;
+        if (now >= sweep_pause_until_)
+        {
+            if (sweep_dir_ > 0 && pos >= MAX_ANGLE_DEG - SWEEP_MARGIN_DEG)
+            {
+                sweep_dir_ = -1;
+                sweep_pause_until_ = now + SWEEP_PAUSE_MS;
+            }
+            else if (sweep_dir_ < 0 && pos <= MIN_ANGLE_DEG + SWEEP_MARGIN_DEG)
+            {
+                if (++sweep_cycle_ >= SWEEP_CYCLES)
+                {
+                    Logger::getInstance()->log("Lift sweep done at %.1f deg", pos);
+                    direct_last_tick_ = true;
+                    enter_hold(pos, "sweep done");
+                    desired = pid(hold_target_deg_, pos, vel, HOLD_MAX_MV);
+                    break;
+                }
+                sweep_dir_ = 1;
+                sweep_pause_until_ = now + SWEEP_PAUSE_MS;
+            }
+            else
+            {
+                rpm = sweep_dir_ * SWEEP_RPM;
+            }
+        }
+        // The motor's own velocity loop: a steady speed, whatever the load
+        motor_.move_velocity(rpm);
+        direct_last_tick_ = true;
+        applied_mv_ = motor_.get_voltage();
+        desired = 0;
+        break;
+    }
     }
 
-    apply(desired);
+    if (state_ != State::SWEEP)
+        apply(desired);
 
     const bool steady = state_ == State::HOME || state_ == State::HOLD;
     if (!steady || now - last_log_ms_ >= LOG_PERIOD_MS)
@@ -246,10 +314,19 @@ void Lift::update()
 }
 
 // LIFTCTL state=<name> pos=<deg> tgt=<deg> vel=<deg/s> want=<mV> mv=<mV> curMA=<mA> tempC=<C>
-// want = the controller's command, mv = what reached the motor after the slew limiter.
+//         measMv=<mV> rpm=<rpm> torqNm=<Nm> motDeg=<deg>
+// want = the controller's command, mv = what reached the motor after the slew limiter
+// (in a SWEEP, the motor's own voltage). The rest are the motor's own readings: the
+// voltage it applies, its cartridge-output speed and position (the crank turns a
+// quarter of both), and its torque estimate. tools/lift_banding/from_logs.py turns
+// measMv and rpm into torque at the lift; tests/log_analysis/liftctl.py reads the line
+// (tests/test_liftctl.py keeps the two in step).
 void Lift::log_state(double pos, double vel, int desired_mv)
 {
-    Logger::getInstance()->log("LIFTCTL state=%s pos=%.1f tgt=%.1f vel=%.1f want=%d mv=%d curMA=%d tempC=%.0f",
+    Logger::getInstance()->log("LIFTCTL state=%s pos=%.1f tgt=%.1f vel=%.1f want=%d mv=%d curMA=%d tempC=%.0f "
+                               "measMv=%d rpm=%.1f torqNm=%.3f motDeg=%.1f",
                                state_name(state_), pos, target(), vel, desired_mv, applied_mv_,
-                               static_cast<int>(motor_.get_current_draw()), motor_.get_temperature());
+                               static_cast<int>(motor_.get_current_draw()), motor_.get_temperature(),
+                               static_cast<int>(motor_.get_voltage()), motor_.get_actual_velocity(),
+                               motor_.get_torque(), motor_.get_position());
 }

@@ -579,6 +579,14 @@ void opcontrol()
             lift.move_down();
         }
 
+        // UP: lift banding sweep (Lift::sweep; tools/lift_banding/from_logs.py reads it).
+        // L1 / L2 end it.
+        if (master.get_digital_new_press(DIGITAL_UP))
+        {
+            claw.cancel();
+            lift.sweep();
+        }
+
         // ------------- CLAW: R2 toggles (overrides the auto-clamp), DOWN scores -------------
         if (master.get_digital_new_press(DIGITAL_R2))
             claw.toggle();

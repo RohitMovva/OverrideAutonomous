@@ -168,6 +168,35 @@ class Posts:
     dpos: np.ndarray = None
 
 
+#: Bars a post can sit on: link -> (the pivot distances are measured from, the far pivot)
+BARS = {"bar1_lower": ("tower_lower", "mid_lower"), "bar1_long": ("tower_upper", "mt_lower"),
+        "bar1_upper": ("mid_upper", "mt_upper_bar1"), "bar2_upper": ("mt_s2_upper", "ee_upper"),
+        "bar2_lower": ("mt_s2_lower", "ee_lower")}
+
+
+def post_on_bar(lift: Lift, link: str, along_in: float, across_in: float = 0.0) -> np.ndarray:
+    """A post on a bar at the CAD (down) pose: along_in from the bar's first pivot in BARS
+    toward the other, across_in to its left (the same placement candidate_posts names)."""
+    a, b = BARS[link]
+    u = lift.pivots[b] - lift.pivots[a]
+    u = u / np.hypot(*u)
+    return lift.pivots[a] + along_in * u + across_in * np.array([-u[1], u[0]])
+
+
+def line_torque(lift: Lift, theta, link_a: str, xy_a, link_b: str, xy_b, wraps: int,
+                band: dict, sides: int = 2, post_d: float = 0.25):
+    """Torque at the lift (in*lb, + = the motor lifts) of ONE band per side on the posts
+    (xy at the CAD pose), and its stretch ratio, over theta. Same physics as
+    Optimizer.all_lines."""
+    pa, da = lift.place_d(link_a, xy_a, theta)
+    pb, db = lift.place_d(link_b, xy_b, theta)
+    diff, ddiff = pa[0] - pb[0], da[0] - db[0]
+    dist = np.hypot(diff[:, 0], diff[:, 1])
+    ddist = (diff * ddiff).sum(-1) / np.maximum(dist, 1e-9)
+    lam = wraps * (2 * dist + math.pi * post_d) / band["C0"]
+    return sides * wraps * gent_tension(lam, band) * 2 * ddist, lam
+
+
 def candidate_posts(lift: Lift, grid=0.5, bar_offsets=(-0.5, 0.0, 0.5), pivot_clear=0.75, regions=None):
     """Band posts on a 0.5 in hole grid: along each bar (with offsets across it) and in a
     box on each translating link. Positions are at the CAD (down) pose."""
@@ -180,10 +209,7 @@ def candidate_posts(lift: Lift, grid=0.5, bar_offsets=(-0.5, 0.0, 0.5), pivot_cl
             return
         links.append(link); pts.append(xy); desc.append(text)
 
-    bars = {"bar1_lower": ("tower_lower", "mid_lower"), "bar1_long": ("tower_upper", "mt_lower"),
-            "bar1_upper": ("mid_upper", "mt_upper_bar1"), "bar2_upper": ("mt_s2_upper", "ee_upper"),
-            "bar2_lower": ("mt_s2_lower", "ee_lower")}
-    for link, (a, b) in bars.items():
+    for link, (a, b) in BARS.items():
         u = P[b] - P[a]; L = np.hypot(*u); u /= L; n = np.array([-u[1], u[0]])
         for s in np.arange(grid, L - grid / 2, grid):
             for off in bar_offsets:
