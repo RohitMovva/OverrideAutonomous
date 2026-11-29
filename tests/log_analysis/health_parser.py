@@ -56,7 +56,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .parser import FLOAT, LINE_RE, parse_float
-from .robot_config import drive_port
+from .robot_config import ROBOT_LINE_RE, drive_port
 
 # A reading is a float, or "--" when logDriveHealth could not read the channel.
 _VAL = rf"(?:--|{FLOAT})"
@@ -157,6 +157,8 @@ class HealthSession:
     index: int = 0
     samples: list[MotorSample] = field(default_factory=list)
     battery: list[BatterySample] = field(default_factory=list)
+    #: The boot's "ROBOT id=" line, else robot_config.DEFAULT_ROBOT (see parser.Run)
+    robot: str = "planes"
 
     @property
     def motors(self) -> list[tuple[str, int]]:
@@ -176,7 +178,7 @@ class HealthSession:
         out: dict[tuple[str, int], int | None] = {}
         for s in self.samples:
             if out.get(s.key) is None:
-                out[s.key] = s.port if s.port is not None else drive_port(s.side, s.index)
+                out[s.key] = s.port if s.port is not None else drive_port(s.side, s.index, self.robot)
         return out
 
     @property
@@ -242,6 +244,11 @@ def parse_health_log(path: str | Path) -> list[HealthSession]:
             if msg.startswith("Logger initialized successfully"):
                 session = HealthSession(t_start=t, index=len(sessions))
                 sessions.append(session)
+                continue
+            if session is not None and msg.startswith("ROBOT "):
+                rm = ROBOT_LINE_RE.match(msg)
+                if rm:
+                    session.robot = rm.group(1)
                 continue
             if not msg.startswith("DRIVEHEALTH"):
                 continue

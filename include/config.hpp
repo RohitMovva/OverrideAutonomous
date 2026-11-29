@@ -7,6 +7,12 @@
 
 namespace Config
 {
+    /// Which robot this firmware drives, logged at boot as "ROBOT id=<id>" (main.cpp
+    /// initialize). tests/log_analysis judges each log against that robot's constants,
+    /// ports and sensor geometry (robot_config.PROFILES); a log without the line is the
+    /// old robot, "planes". Give a new robot a new id and a profile there.
+    constexpr const char *ROBOT_ID = "robot4";
+
     // REBUILD (2026-11-28): the drive keeps the old robot's gearing (blue 600 rpm geared
     // 36:48 to 450 rpm on 2.75 in wheels), now 2x11W + 1x5.5W per side. Every MEASURED
     // value below (effective wheel diameter, track width, kS/kV/kA, angular feedforward,

@@ -43,8 +43,11 @@ sys.path.insert(0, str(Path(__file__).parent))
 
 from log_analysis import metrics  # noqa: E402
 from log_analysis.parser import Run, parse_log, trajectory_runs  # noqa: E402
-from log_analysis.robot_config import (  # noqa: E402
-    KS_ANGULAR, KV_ANGULAR, LATERAL_WHEEL_OFFSET, VERTICAL_WHEEL_OFFSET)
+from log_analysis.robot_config import KS_ANGULAR, KV_ANGULAR, profile  # noqa: E402
+
+# The traction A/B was run on the old robot; its declared tracking-wheel offsets
+LATERAL_WHEEL_OFFSET = profile("planes").lateral_wheel_offset
+VERTICAL_WHEEL_OFFSET = profile("planes").vertical_wheel_offset
 
 LOG_DIR = Path(__file__).parent / "logs"
 EXCLUDES_FILE = Path(__file__).parent / "traction_ab_excludes.txt"

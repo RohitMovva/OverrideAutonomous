@@ -32,7 +32,7 @@ from log_analysis.health_parser import (
     parse_health_log,
     health_sessions_with_data,
 )
-from log_analysis.robot_config import DRIVE_PORTS
+from log_analysis.robot_config import profile
 
 LOG_DIR = Path(__file__).parent / "logs"
 
@@ -112,7 +112,9 @@ def test_parser_reads_legacy_per_side_format(tmp_path):
     second_l0 = s.by_motor("L", 0)[1]
     assert second_l0.power_w == 5.2 and second_l0.efficiency_pct == 71.0
 
-    # No port= column in the legacy format, so ports come from main.cpp wiring.
+    # No port= column in the legacy format, so ports come from the old robot's main.cpp
+    # wiring (a log without a ROBOT line is the old robot's)
+    DRIVE_PORTS = profile(None).drive_ports
     assert s.ports() == {("L", 0): DRIVE_PORTS["L"][0], ("L", 1): DRIVE_PORTS["L"][1],
                          ("R", 0): DRIVE_PORTS["R"][0], ("R", 1): DRIVE_PORTS["R"][1]}
 

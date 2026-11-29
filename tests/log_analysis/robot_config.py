@@ -1,5 +1,13 @@
 """Single source of truth for robot constants, parsed from include/config.hpp.
 
+Two robots have written logs: the one rebuilt on 2026-11-28 ("robot4", the current
+sources) and its predecessor ("planes", frozen copies of its config.hpp and main.cpp
+in legacy/planes/, from the planes-bot-final tag). Each log is judged against the
+robot that wrote it: see RobotProfile / profile() at the bottom. The module-level
+constants are the current robot's; the drive model they hold (gearing, kS/kV/kA,
+track width...) was identical on both at the split, and tests/test_robot_profiles.py
+fails the moment one of them diverges so it can be routed through the profile.
+
 The analysis code used to hardcode its own copies of these (track width 14.0,
 a magic 74.0 in/s wheel-speed ceiling). Both had silently drifted away from
 config.hpp, which made the suite lie in both directions: it raised a false
@@ -14,6 +22,7 @@ from __future__ import annotations
 
 import math
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 _INCLUDE = Path(__file__).resolve().parents[2] / "include"
@@ -81,11 +90,11 @@ def _load_named() -> dict[str, float]:
     return named
 
 
-def _load() -> dict[str, float]:
+def _load(config_hpp: Path = _CONFIG_HPP) -> dict[str, float]:
     values = dict(_DEFAULTS)
     _NAMED.update(_load_named())
     try:
-        text = _CONFIG_HPP.read_text(encoding="utf-8", errors="replace")
+        text = config_hpp.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return values
     resolved: dict[str, float] = {}
@@ -155,7 +164,7 @@ _DEFAULT_DRIVE_PORTS = {"L": [-18, 19], "R": [15, -9]}
 _MG_RE = re.compile(r"pros::MotorGroup\s+(\w+)\s*\(\s*\{([^}]*)\}")
 
 
-def _load_drive_ports() -> dict[str, list[int]]:
+def _load_drive_ports(main_cpp: Path = _MAIN_CPP) -> dict[str, list[int]]:
     """Signed smart ports of each drive side, parsed from main.cpp.
 
     Sign carries reversal (-18 = port 18 reversed), and ORDER matters: it is the
@@ -165,7 +174,7 @@ def _load_drive_ports() -> dict[str, list[int]]:
     """
     ports = {k: list(v) for k, v in _DEFAULT_DRIVE_PORTS.items()}
     try:
-        text = _MAIN_CPP.read_text(encoding="utf-8", errors="replace")
+        text = main_cpp.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return ports
     for name, body in _MG_RE.findall(text):
@@ -182,9 +191,13 @@ def _load_drive_ports() -> dict[str, list[int]]:
 DRIVE_PORTS = _load_drive_ports()
 
 
-def drive_port(side: str, index: int) -> int | None:
-    """The signed smart port for a side's Nth drive motor, or None if unknown."""
-    seq = DRIVE_PORTS.get(side, [])
+def drive_port(side: str, index: int, robot: str | None = None) -> int | None:
+    """The signed smart port for a side's Nth drive motor, or None if unknown.
+
+    Only logs from before DRIVEHEALTH carried port= need this, and those are all the
+    old robot's, so that is the default.
+    """
+    seq = profile(robot or DEFAULT_ROBOT).drive_ports.get(side, [])
     return seq[index] if 0 <= index < len(seq) else None
 
 
@@ -198,7 +211,7 @@ _SENSOR_OFFSET_RE = re.compile(
     r"constexpr\s+double\s+(FRONT|BACK|LEFT|RIGHT)_DISTANCE_(ALONG|ACROSS)\s*=\s*([^;]+);")
 
 
-def _load_reset_sensors() -> dict[str, tuple[float, float, float]]:
+def _load_reset_sensors(main_cpp: Path = _MAIN_CPP) -> dict[str, tuple[float, float, float]]:
     """{name: (beam angle deg, along in, across in)} for the sensors main.cpp defines.
 
     Offsets are the DistanceResetOdometry::DistanceSensor ones: ALONG the beam from the
@@ -206,7 +219,7 @@ def _load_reset_sensors() -> dict[str, tuple[float, float, float]]:
     main.cpp so a re-measured mount cannot leave the analysis on stale geometry.
     """
     try:
-        text = _MAIN_CPP.read_text(encoding="utf-8", errors="replace")
+        text = main_cpp.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return {}
     found: dict[str, dict[str, float]] = {}
@@ -233,3 +246,92 @@ KS_ANGULAR = _C.get("KS_ANGULAR", 0.0)
 KV_ANGULAR = _C.get("KV_ANGULAR", 0.0)
 #: Config::DISTANCE_RESET_MAX_BEAM_ANGLE_DEG: widest beam angle a reset accepts.
 MAX_BEAM_ANGLE_DEG = _C.get("DISTANCE_RESET_MAX_BEAM_ANGLE_DEG", 20.0)
+
+
+# ------------------------------------------------------------------ robot profiles
+
+#: Logged once per boot by the firmware (main.cpp initialize, Config::ROBOT_ID). A log
+#: without it is from before the line existed, which means the old robot.
+ROBOT_LINE_RE = re.compile(r"^ROBOT id=(\w+)")
+#: The robot of a log that names none
+DEFAULT_ROBOT = "planes"
+_LEGACY = Path(__file__).resolve().parent / "legacy"
+_ROBOT_ID_RE = re.compile(r'ROBOT_ID\s*=\s*"(\w+)"')
+_MASK_RE = re.compile(r"constexpr\s+unsigned\s+(LEFT|RIGHT)_ODOM_MOTOR_MASK\s*=\s*(0[bB][01]+|0[xX][0-9a-fA-F]+|\d+)")
+
+#: Drive-model constants the module-level names above take from the CURRENT robot for
+#: every log. They were the same on both robots at the split; test_robot_profiles
+#: fails when one diverges, and then it has to be read through profile() instead.
+SHARED_DRIVE_MODEL = (
+    "WHEEL_BASE_WIDTH", "WHEEL_DIAMETER", "GEAR_RATIO", "TICKS_PER_ROTATION",
+    "KS", "KV", "KA", "KA_DECEL", "KP", "KI", "KD", "KS_ANGULAR", "KV_ANGULAR",
+    "DT", "FREE_WHEEL_VELOCITY", "USABLE_SPEED_FRACTION", "MAX_WHEEL_VELOCITY",
+    "DISTANCE_RESET_WALL_POSITION", "DISTANCE_RESET_MAX_BEAM_ANGLE_DEG",
+)
+
+
+@dataclass(frozen=True)
+class RobotProfile:
+    """What the analysis needs to know about one robot, parsed from its sources."""
+
+    robot: str
+    #: Every numeric constexpr in its config.hpp
+    constants: dict
+    #: {"L": [signed ports], "R": [...]} in MotorGroup order (DRIVEHEALTH L0, L1, ...)
+    drive_ports: dict
+    #: {sensor: (beam angle deg, along in, across in)}
+    reset_sensors: dict
+    #: {"L": [motor indices], "R": [...]} whose encoders odometry averages, or None for
+    #: every motor. The new robot leaves out its 5.5W motors, which count in other units.
+    odom_motors: dict | None
+
+    @property
+    def lateral_wheel_offset(self) -> float:
+        """Config::LATERAL_WHEEL_OFFSET; 0 on robot4, whose TRACKWHEEL line already
+        carries the tracking centre's motion (the pod solve takes the spin out)."""
+        return self.constants.get("LATERAL_WHEEL_OFFSET", 0.0)
+
+    @property
+    def vertical_wheel_offset(self) -> float:
+        return self.constants.get("VERTICAL_WHEEL_OFFSET", 0.0)
+
+
+def _load_odom_motors(config_hpp: Path) -> dict | None:
+    try:
+        text = config_hpp.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    masks = {side[0]: int(value, 0) for side, value in _MASK_RE.findall(text)}
+    if not masks:
+        return None
+    return {side: [i for i in range(32) if mask >> i & 1] for side, mask in masks.items()}
+
+
+def _robot_id(config_hpp: Path, fallback: str) -> str:
+    try:
+        m = _ROBOT_ID_RE.search(config_hpp.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        return fallback
+    return m.group(1) if m else fallback
+
+
+def load_profile(robot: str, config_hpp: Path, main_cpp: Path) -> RobotProfile:
+    return RobotProfile(robot=robot, constants=_load(config_hpp),
+                        drive_ports=_load_drive_ports(main_cpp),
+                        reset_sensors=_load_reset_sensors(main_cpp),
+                        odom_motors=_load_odom_motors(config_hpp))
+
+
+#: The robot the current sources describe
+CURRENT_ROBOT = _robot_id(_CONFIG_HPP, "robot4")
+PROFILES: dict = {
+    DEFAULT_ROBOT: load_profile(DEFAULT_ROBOT, _LEGACY / DEFAULT_ROBOT / "config.hpp",
+                                _LEGACY / DEFAULT_ROBOT / "main.cpp"),
+    CURRENT_ROBOT: load_profile(CURRENT_ROBOT, _CONFIG_HPP, _MAIN_CPP),
+}
+
+
+def profile(robot: str | None) -> RobotProfile:
+    """The profile for a log's robot id (None = a log without a ROBOT line). An id
+    with no profile falls back to the current robot."""
+    return PROFILES.get(robot or DEFAULT_ROBOT, PROFILES[CURRENT_ROBOT])

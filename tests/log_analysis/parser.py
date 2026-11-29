@@ -33,6 +33,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Optional
 
+from .robot_config import ROBOT_LINE_RE
+
 LINE_RE = re.compile(r"^\[(\d{2}):(\d{2}):(\d{2})\.(\d{3})\] \[(\w+)\] (.*)$")
 
 # printf("%f") of nan/inf shows up as nan/-nan/inf/-inf
@@ -162,6 +164,10 @@ class Run:
     # 14:03:22"), build_epoch _PROS_COMPILE_TIMESTAMP_INT. None for older logs.
     build_stamp: str | None = None
     build_epoch: int | None = None
+    # Robot that drove the run: the boot's "ROBOT id=" line (firmware from the 2026-11-28
+    # rebuild), else robot_config.DEFAULT_ROBOT. robot_config.profile(run.robot) has its
+    # ports, sensor geometry and constants.
+    robot: str = "planes"
     # Gyro bias odometry subtracted this run: the "IMUBIAS run" line logged just before
     # "Initial pose" (firmware from 2026-11-11, ImuBiasEstimator). Keys rate, window, n,
     # fit (numbers; rate/fit in raw IMU deg/s, CW+, window in ms) and src
@@ -199,6 +205,7 @@ class Session:
     errors: list[tuple[float, str]] = field(default_factory=list)
     build_stamp: str | None = None       # BUILD line from initialize() (see Run)
     build_epoch: int | None = None
+    robot: str = "planes"                # ROBOT line from initialize() (see Run)
     comp_states: list[CompState] = field(default_factory=list)
     # "IMUBIAS still" lines: (t, rate deg/s, window ms), once a second while the robot sat
     # still after IMU calibration; the boot's drift measurement even with no run
@@ -210,6 +217,8 @@ class Session:
 # patterns accept them, so the two cannot drift silently):
 #   include/utilities/build_stamp.hpp  logBuildStamp():
 #       "BUILD epoch=%d stamp=%s"
+#   src/main.cpp  initialize():
+#       "ROBOT id=%s"
 #   src/main.cpp  logCompState():
 #       "COMPSTATE %s status=%u connected=%d auton=%d disabled=%d field=%d"
 #   src/hardware/robot.cpp  Robot::processTrajectory():
@@ -280,6 +289,7 @@ def parse_log(path: str | Path) -> list[Session]:
     pending_imu_bias: dict | None = None
     pending_route: str | None = None
     pending_stamp: tuple[int, str] | None = None
+    pending_robot: str | None = None
     # Odometry logs its lines (IMU Heading, Heading, positions, Delta theta)
     # BEFORE processTrajectory logs Pose for the same iteration, so buffer them
     # and attach to the tick the next Pose line creates.
@@ -309,10 +319,19 @@ def parse_log(path: str | Path) -> list[Session]:
                         session.build_epoch, session.build_stamp = pending_stamp
                     continue
 
+            # Before "Robot initialized" too, like BUILD
+            if msg.startswith("ROBOT "):
+                pm = ROBOT_LINE_RE.match(msg)
+                if pm:
+                    pending_robot = pm.group(1)
+                    continue
+
             if msg == "Robot initialized":
                 session = Session(t_start=t)
                 if pending_stamp is not None:
                     session.build_epoch, session.build_stamp = pending_stamp
+                if pending_robot is not None:
+                    session.robot = pending_robot
                 sessions.append(session)
                 run = None
                 tick = None
@@ -376,6 +395,7 @@ def parse_log(path: str | Path) -> list[Session]:
                           route=pending_route)
                 if pending_stamp is not None:
                     run.build_epoch, run.build_stamp = pending_stamp
+                run.robot = session.robot
                 run.imu_bias, pending_imu_bias = pending_imu_bias, None
                 session.runs.append(run)
                 tick = None

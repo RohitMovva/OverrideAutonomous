@@ -76,7 +76,7 @@ from log_analysis.parser import Run, parse_log  # noqa: E402
 logger = logging.getLogger(__name__)
 
 #: Bump when the arrays, events or metrics change; older cache files are ignored.
-RUN_CACHE_VERSION = 4
+RUN_CACHE_VERSION = 5  # 5: per-robot metrics (sensor geometry, odometry motors)
 VOLTAGE_LIMIT = M.VOLTAGE_LIMIT
 
 _TICK_FIELDS = {

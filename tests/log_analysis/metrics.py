@@ -46,11 +46,11 @@ from .robot_config import (
     KS,
     KV,
     MAX_BEAM_ANGLE_DEG,
-    RESET_SENSORS,
     TRACK_WIDTH,
     UNPHYSICAL_WHEEL_SPEED,
     USABLE_WHEEL_SPEED,
     WALL_POSITION,
+    profile,
 )
 
 # Retained as an alias: "the fastest a wheel can conceivably be measured going".
@@ -631,7 +631,7 @@ def _live_channels(columns: list[list[float]]) -> tuple[list[int], list[int], in
     return live, dead, corrupt
 
 
-def _side_disagreement(ticks: list, attr: str) -> dict:
+def _side_disagreement(ticks: list, attr: str, motors: list[int] | None = None) -> dict:
     """Per-motor agreement for one side of the drivetrain.
 
     'Left/Right Positions' are ABSOLUTE encoder counts. The odometry no longer
@@ -656,6 +656,10 @@ def _side_disagreement(ticks: list, attr: str) -> dict:
       route naturally accumulates more raw ticks than a short one.
     """
     rows = [getattr(tk, attr) for tk in ticks if getattr(tk, attr)]
+    if motors is not None:
+        # Only the motors odometry averages: the new robot's 5.5W drive motors are geared
+        # to the same wheels but their encoders count in other units
+        rows = [[r[i] for i in motors if i < len(r)] for r in rows]
     width = min((len(r) for r in rows), default=0)
     if width < 2 or len(rows) < 2:
         return {"n": 0, "motors": 0}
@@ -714,8 +718,9 @@ def encoder_disagreement(run: Run) -> dict:
     See ``_side_disagreement`` for the meaning of each field. Requires
     'Left/Right Positions' lines; returns n=0 per side for logs without them.
     """
-    return {"left": _side_disagreement(run.ticks, "left_positions"),
-            "right": _side_disagreement(run.ticks, "right_positions")}
+    motors = profile(run.robot).odom_motors or {}
+    return {"left": _side_disagreement(run.ticks, "left_positions", motors.get("L")),
+            "right": _side_disagreement(run.ticks, "right_positions", motors.get("R"))}
 
 
 def tracking_wheel_agreement(run: Run) -> dict:
@@ -1031,17 +1036,19 @@ def _lround(x: float) -> int:
 
 
 def wall_estimate(pose, sensor: str, reading_in: float,
-                  max_beam_deg: float = MAX_BEAM_ANGLE_DEG):
+                  max_beam_deg: float = MAX_BEAM_ANGLE_DEG, robot: str | None = None):
     """DistanceResetOdometry::reset's geometry, offline.
 
     Returns (axis, wall, off_normal_rad, implied coordinate), or None when the
     sensor is unknown or its beam is further off a wall normal than a reset accepts.
     Keep in step with src/navigation/distance_reset_odometry.cpp;
     test_offline_wall_math_matches_firmware checks it against logged corrections.
+    The sensor geometry is @p robot's (Run.robot; None = the old robot).
     """
-    if sensor not in RESET_SENSORS:
+    sensors = profile(robot).reset_sensors
+    if sensor not in sensors:
         return None
-    angle_deg, along, across = RESET_SENSORS[sensor]
+    angle_deg, along, across = sensors[sensor]
     beam = _wrap(pose[2] + math.radians(angle_deg))
     wall = _lround(beam / (math.pi / 2)) % 4
     off = _wrap(beam - wall * (math.pi / 2))
@@ -1071,7 +1078,7 @@ def wall_samples(run: Run, max_beam_deg: float = MAX_BEAM_ANGLE_DEG) -> list[Wal
             if mm < 0 or mm >= 9999:
                 continue
             reading = mm / 25.4
-            est = wall_estimate(tk.pose, sensor, reading, max_beam_deg)
+            est = wall_estimate(tk.pose, sensor, reading, max_beam_deg, run.robot)
             if est is None:
                 continue
             axis, wall, off, implied = est
@@ -1158,11 +1165,11 @@ def reset_agreement(run: Run) -> list[dict]:
             continue
         pose = run.ticks[r.tick_index].pose
         best = None
-        for sensor in RESET_SENSORS:
+        for sensor in profile(run.robot).reset_sensors:
             vals = [d[sensor] / 25.4 for d in near if 0 <= d.get(sensor, -1) < 9999]
             if not vals:
                 continue
-            est = wall_estimate(pose, sensor, r.sensor_reading_in, max_beam_deg=90.0)
+            est = wall_estimate(pose, sensor, r.sensor_reading_in, max_beam_deg=90.0, robot=run.robot)
             if est is None or est[0] != r.reset_axis:
                 continue
             gap = abs(median(vals) - r.sensor_reading_in)

@@ -93,10 +93,10 @@ static bool tareDriveEncodersBlocking(pros::MotorGroup &left, pros::MotorGroup &
 // Robot config
 //
 // Smart ports (2026-11-28 rebuild). Directions marked PLACEHOLDER are guesses: a negative
-// port reverses that device. PH = port not confirmed. 21 is the radio.
+// port reverses that device. ADI: A = flipper, B = claw piston. 21 is the radio.
 //
 //   1 right distance    2 back distance     3 lift rotation     4 roller motor
-//   5 left claw motor   6 tower distance    7 clamp dist (PH)   8 right claw (PH)
+//   5 left claw motor   6 tower distance    7 clamp distance    8 right claw motor
 //   9 lift motor       10 left distance    11 intake           12 L 11W
 //  13 L 5.5W           14 L 11W            15 left odom pod    16 right odom pod
 //  17 R 11W            18 R 5.5W           19 R 11W            20 IMU
@@ -117,14 +117,14 @@ pros::MotorGroup intake_motors({11});
 /// Roller mech, one 5.5W; Y turns it 180 deg (no optical sensor for now). Direction PLACEHOLDER.
 pros::Motor roller_motor(4, pros::v5::MotorGears::green);
 
-/// ADI port PLACEHOLDER
+/// ADI A
 EnhancedDigitalOut flipper_piston(1, false);
 
-/// Claw rollers, two 5.5W that always spin together. Right port and both directions PLACEHOLDER.
+/// Claw rollers, two 5.5W that always spin together (left 5, right 8). Directions PLACEHOLDER.
 pros::MotorGroup claw_rollers({5, -8});
-/// Claw open/close piston. ADI port PLACEHOLDER; Claw::CLOSED_STATE sets which level closes.
+/// Claw open/close piston, ADI B. Claw::CLOSED_STATE (PLACEHOLDER) sets which level closes.
 EnhancedDigitalOut claw_piston(2, Claw::CLOSED_STATE);
-/// Sees a piece in the jaws (auto-clamp). Port PLACEHOLDER.
+/// Sees a piece in the jaws (auto-clamp)
 pros::Distance claw_clamp_sensor(7);
 /// Sees the tower while scoring
 pros::Distance claw_tower_sensor(6);
@@ -296,6 +296,8 @@ void initialize()
                 mallinfo().uordblks);
     // Which binary this is: the link-time stamp, flushed with the next checkpoint
     logBuildStamp();
+    // Which robot: tests/log_analysis picks the constants and geometry it judges by from it
+    logger->log("ROBOT id=%s", Config::ROBOT_ID);
 
     pros::lcd::initialize();
     lv_timer_create(lcdDebugTick, 100, nullptr);

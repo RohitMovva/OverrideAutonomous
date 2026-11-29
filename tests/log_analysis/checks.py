@@ -51,10 +51,10 @@ from typing import Callable
 
 from . import metrics
 from .parser import Run, parse_log, trajectory_runs
-from .robot_config import DT_NOMINAL, LATERAL_WHEEL_OFFSET, VERTICAL_WHEEL_OFFSET
+from .robot_config import DT_NOMINAL, profile
 
 #: Bump when a check, its message or its spans change: cached viewer results are dropped.
-CHECKS_VERSION = 3
+CHECKS_VERSION = 4  # 4: judged per robot (robot_config.profile), 2026-11-28
 
 #: At most this many spans are kept per result (a saturated run has hundreds).
 MAX_SPANS = 60
@@ -115,7 +115,7 @@ LOCKOUT_SLACK_S = 0.2
 # test_chainbar.py: read on first use from a frozen copy of the old robot's
 # include/hardware/chainbar.hpp (tag planes-bot-final). The chainbar left the robot in the
 # 2026-11-28 rebuild, so only old logs have CHAINBAR lines to judge.
-_CHAINBAR_HPP = Path(__file__).resolve().parent / "legacy" / "chainbar.hpp"
+_CHAINBAR_HPP = Path(__file__).resolve().parent / "legacy" / "planes" / "chainbar.hpp"
 _CONST_RE = re.compile(r"static constexpr \w+ (\w+) = ([-\d.]+);")
 #: A command can land up to one 10 ms tick before the first update() logs it, and the
 #: log timestamps are whole ms.
@@ -1143,8 +1143,12 @@ def tracking_wheel_offsets_match_config(name, runs, labels=None):
             continue
         checked = True
         bad = False
-        for key, declared, const in (("lateral_offset_in", LATERAL_WHEEL_OFFSET, "LATERAL_WHEEL_OFFSET"),
-                                     ("vertical_offset_in", VERTICAL_WHEEL_OFFSET, "VERTICAL_WHEEL_OFFSET")):
+        # The robot that drove the run: robot4's TRACKWHEEL is already the tracking
+        # centre's motion, so its declared offsets are 0 and a fitted one is the pods'
+        # spin offset (Config::*_POD_SPIN_OFFSET) being wrong
+        robot = profile(run.robot)
+        for key, declared, const in (("lateral_offset_in", robot.lateral_wheel_offset, "LATERAL_WHEEL_OFFSET"),
+                                     ("vertical_offset_in", robot.vertical_wheel_offset, "VERTICAL_WHEEL_OFFSET")):
             worst = max(worst or 0.0, abs(off[key] - declared))
             if abs(off[key] - declared) > 0.25:
                 bad = True
@@ -1933,14 +1937,13 @@ def ports_match_wiring(name, sessions):
     they disagree, either the robot was rewired without updating main.cpp, or
     the analysis is naming the wrong motor.
     """
-    from .robot_config import DRIVE_PORTS
-
     for sess in sessions:
+        drive_ports = profile(sess.robot).drive_ports
         for (side, idx), port in sess.ports().items():
             logged = [s.port for s in sess.by_motor(side, idx) if s.port is not None]
             if not logged:
                 continue                      # legacy log, no port column
-            expected = DRIVE_PORTS.get(side, [])
+            expected = drive_ports.get(side, [])
             if not (idx < len(expected) and logged[0] == expected[idx]):
                 return _fail(f"{name}: {side}{idx} logged port {logged[0]}, but src/main.cpp wires "
                              f"{side} as {expected}", f"{side}{idx} on port {logged[0]}")
